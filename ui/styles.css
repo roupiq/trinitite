@@ -69,6 +69,7 @@ button { color: inherit; }
   font: 500 9px "DM Mono", monospace;
   letter-spacing: .45px;
 }
+.demo-badge #model-status { font-weight: 500; }
 
 .demo-badge span, .state-dot, .tiny-dot {
   width: 6px;

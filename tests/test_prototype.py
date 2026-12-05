@@ -1,3 +1,4 @@
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
@@ -5,6 +6,16 @@ from pathlib import Path
 from trinitite.agent import CrisisAgent
 from trinitite.knowledge import LocalKnowledgeBase
 from trinitite.reports import ReportStore
+
+
+class StubModel:
+    def __init__(self, content: str) -> None:
+        self.content = content
+        self.messages = None
+
+    def chat(self, messages, tools):
+        self.messages = messages
+        return {"content": self.content}
 
 
 class PrototypeTests(unittest.TestCase):
@@ -23,6 +34,63 @@ class PrototypeTests(unittest.TestCase):
             self.assertIn("blackout.html", response)
             self.assertIn("Prepare a torch", response)
             self.assertNotIn("fake secret", response)
+
+    def test_agent_answers_from_general_knowledge_when_no_files_match(self):
+        async def authorize_report(call_id, report):
+            return False
+
+        async def on_tool_update(call_id, name, arguments, result, status):
+            pass
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            model = StubModel("Ogólna odpowiedź modelu.")
+            agent = CrisisAgent(
+                LocalKnowledgeBase(Path(temporary_directory)),
+                model=model,
+            )
+
+            response = asyncio.run(
+                agent.answer(
+                    "Pytanie bez lokalnego źródła",
+                    authorize_report=authorize_report,
+                    on_tool_update=on_tool_update,
+                )
+            )
+
+        self.assertIn("Ogólna odpowiedź modelu.", response)
+        self.assertIn("Nie znaleziono pasujących plików", response)
+        self.assertIn("nie została zweryfikowana", response)
+        self.assertNotIn("Źródła lokalne:", response)
+        self.assertIsNotNone(model.messages)
+
+    def test_agent_keeps_citations_when_local_files_match(self):
+        async def authorize_report(call_id, report):
+            return False
+
+        async def on_tool_update(call_id, name, arguments, result, status):
+            pass
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            Path(temporary_directory, "blackout.txt").write_text(
+                "Use a torch during a blackout.", encoding="utf-8"
+            )
+            agent = CrisisAgent(
+                LocalKnowledgeBase(Path(temporary_directory)),
+                model=StubModel("Use a torch."),
+            )
+
+            response = asyncio.run(
+                agent.answer(
+                    "blackout torch",
+                    authorize_report=authorize_report,
+                    on_tool_update=on_tool_update,
+                )
+            )
+
+        self.assertIn("Use a torch.", response)
+        self.assertIn("Źródła lokalne:", response)
+        self.assertIn("[S1]", response)
+        self.assertNotIn("Nie znaleziono pasujących plików", response)
 
     def test_search_ignores_shared_navigation_and_returns_relevant_heading(self):
         with tempfile.TemporaryDirectory() as temporary_directory:

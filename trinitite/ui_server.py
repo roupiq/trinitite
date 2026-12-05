@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import argparse
 import json
 import os
@@ -10,12 +11,28 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from trinitite.agent import ChatModel, CrisisAgent
 from trinitite.knowledge import LocalKnowledgeBase, SearchResult
+from trinitite.local_model import LocalModelError, OllamaChatModel
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_UI_DIRECTORY = ROOT / "ui"
 MAX_REQUEST_BYTES = 16_384
 MAX_QUERY_LENGTH = 500
+
+
+async def _deny_report_permission(call_id: str, report: str) -> bool:
+    return False
+
+
+async def _ignore_tool_update(
+    call_id: str,
+    name: str,
+    arguments: dict[str, Any],
+    result: str | None,
+    status: str,
+) -> None:
+    return None
 
 
 def _serialize_result(result: SearchResult, knowledge: LocalKnowledgeBase) -> dict[str, str]:
@@ -42,14 +59,18 @@ def make_server(
     data_directory: Path,
     ui_directory: Path = DEFAULT_UI_DIRECTORY,
     port: int = 8000,
+    model: ChatModel | None = None,
 ) -> ThreadingHTTPServer:
-    """Create a loopback-only server for the UI and local search API."""
+    """Create a loopback-only server for the UI and local model API."""
     data_directory = data_directory.resolve()
     ui_directory = ui_directory.resolve()
     if not ui_directory.is_dir():
         raise FileNotFoundError(f"UI directory does not exist: {ui_directory}")
 
     knowledge = LocalKnowledgeBase(data_directory)
+    ollama_model = OllamaChatModel() if model is None else None
+    chat_model = ollama_model if model is None else model
+    agent = CrisisAgent(knowledge, model=chat_model)
 
     class RequestHandler(SimpleHTTPRequestHandler):
         def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -92,12 +113,27 @@ def make_server(
                 return
             parsed = urlsplit(self.path)
             if parsed.path == "/api/health":
+                model_status = (
+                    ollama_model.health()
+                    if ollama_model is not None
+                    else {
+                        "connected": True,
+                        "model_available": True,
+                        "model": "injected",
+                        "error": None,
+                    }
+                )
                 self._send_json(
                     200,
                     {
-                        "status": "ok",
-                        "mode": "local-search",
-                        "llm_connected": False,
+                        "status": (
+                            "ok" if model_status["model_available"] else "unavailable"
+                        ),
+                        "mode": "local-llm",
+                        "llm_connected": model_status["connected"],
+                        "model_available": model_status["model_available"],
+                        "model": model_status["model"],
+                        "error": model_status["error"],
                         "offline": True,
                     },
                 )
@@ -152,15 +188,22 @@ def make_server(
             except ValueError as error:
                 self._send_json(400, {"error": str(error)})
                 return
+            try:
+                answer = asyncio.run(
+                    agent.answer(
+                        query,
+                        authorize_report=_deny_report_permission,
+                        on_tool_update=_ignore_tool_update,
+                    )
+                )
+            except LocalModelError as error:
+                self._send_json(503, {"error": str(error)})
+                return
             self._send_json(
                 200,
                 {
-                    "mode": "local-search",
-                    "answer": (
-                        f"Found {len(results)} matching passages in local files."
-                        if results
-                        else "No matching passages were found in local files."
-                    ),
+                    "mode": "local-llm",
+                    "answer": answer,
                     "articles": results,
                 },
             )

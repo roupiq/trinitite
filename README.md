@@ -34,8 +34,8 @@ służb ratunkowych ani profesjonalnej porady.
   oraz wyszukiwanie odpowiednie dla wybranego modelu (np. RAG).
 - Utrzymywać listę źródeł w `config/govpl_sources.txt`; sprawdzać aktualność,
   pochodzenie i licencję materiałów.
-- Zapewnić, że odpowiedź wskazuje plik/sekcję, a brak źródła jest zgłaszany
-  zamiast uzupełniania zmyśloną informacją.
+- Zapewnić cytowanie pliku/sekcji; przy braku źródeł oznaczyć odpowiedź ogólną
+  modelu jako niezweryfikowaną w lokalnych plikach i nie tworzyć cytowań.
 
 ### Osoba 3 — raporty, synchronizacja i testy/demo
 
@@ -57,16 +57,46 @@ służb ratunkowych ani profesjonalnej porady.
 Nie rozszerzać MVP o mapy, nasłuchiwanie radia, głos ani aplikację mobilną,
 zanim nie przejdą testy ACP i pracy offline.
 
-## Uruchomienie szkieletu
+## Pierwsze uruchomienie (Linux/WSL)
 
-Wymagany jest Python 3.10+, Ollama i model pobrany przed odłączeniem Internetu.
-Zależność ACP instalowana jest jednorazowo w środowisku projektu:
+Po sklonowaniu repozytorium zainstaluj zależności systemowe, w tym Ollama:
 
 ```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -e .
-ollama pull llama3.2:latest
+make install-deps
+make model
+make ui
 ```
+
+`make install-deps` instaluje przez apt Python 3, `venv`, GNU Make i curl,
+sprawdza wymóg Python 3.10+, pobiera i uruchamia oficjalny instalator Ollama
+z `ollama.com`, a następnie tworzy `.venv` i instaluje projekt Python. Może
+poprosić o hasło sudo. Jeśli Ollama jest już dostępna w `PATH`, jej instalacja
+nie jest powtarzana. Komenda obsługuje Debian, Ubuntu i WSL z Ubuntu/Debian;
+inne dystrybucje wymagają ręcznej instalacji tych zależności.
+
+`make setup` tworzy lokalne środowisko `.venv` i instaluje projekt. `make model`
+pobiera do lokalnego magazynu Ollama model `llama3.2:1b` (około 1,3 GB); ponowne
+uruchomienie nie pobiera ponownie już zainstalowanego modelu. Ollama musi być
+wcześniej zainstalowana i dostępna w `PATH`. Jeśli jej serwer nie uruchamia się
+automatycznie, uruchom `ollama serve` w osobnym terminalu. Inny model można
+wskazać przez `make model MODEL=llama3.2:3b` albo
+`TRINITITE_MODEL=llama3.2:3b bash scripts/download-model.sh`.
+
+Można też wykonać kroki bez `make`:
+
+```sh
+bash scripts/setup.sh
+bash scripts/download-model.sh
+```
+
+`make build` buduje wheel w `dist/`, a `make test` uruchamia testy.
+W razie potrzeby można wybrać interpreter przy setupie, np.
+`PYTHON=python3.11 make setup`.
+
+W WSL uruchamiaj polecenia z katalogu repozytorium wewnątrz dystrybucji Linux
+i używaj Ollama dostępnej w tej samej dystrybucji. Jeśli Ollama działa po stronie
+Windows, jej serwer musi być osiągalny z WSL pod adresem skonfigurowanym dla
+aplikacji.
 
 ### Lokalny interfejs WWW (prototyp)
 
@@ -81,12 +111,12 @@ wyszukiwanie w `data/govpl/`; można wskazać inny katalog przez
 `TRINITITE_DATA_DIR` lub opcję `--data-dir`. Serwer nasłuchuje wyłącznie na
 loopback, a interfejs i API nie wymagają Internetu.
 
-To połączenie jest działającym szkieletem, nie integracją z LLM: czat zwraca
-pasujące fragmenty lokalnych plików `.txt`, `.md`, `.html` i `.htm`, a panel
-źródeł pozwala je przeglądać. Mapa w UI pozostaje ilustracją, nie mapą OSM.
-API (`POST /api/chat`, `GET /api/articles?query=...` i `GET /api/health`)
-może później zostać podłączone do agenta; endpoint stanu zgłasza jawnie, że LLM
-nie jest podłączony.
+UI wywołuje lokalny model Ollama po wyszukaniu fragmentów w plikach `.txt`,
+`.md`, `.html` i `.htm`; panel źródeł pokazuje dopasowane fragmenty. Jeśli
+wyszukiwanie nic nie znajdzie, model odpowiada z wiedzy ogólnej i oznacza
+odpowiedź jako niezweryfikowaną w lokalnych plikach. API (`POST /api/chat`,
+`GET /api/articles?query=...` i `GET /api/health`) raportuje stan Ollama i
+modelu. Mapa w UI pozostaje ilustracją, nie mapą OSM.
 
 Jeśli Ollama nie uruchamia się automatycznie jako usługa, uruchom ją osobno
 poleceniem `ollama serve`. JetBrains uruchamia agenta automatycznie po dodaniu
@@ -113,7 +143,7 @@ Pozostałe polecenia lokalne:
 .venv/bin/python -m unittest discover -s tests
 ```
 
-Konfiguracja modelu: `TRINITITE_MODEL` (domyślnie `llama3.2:latest`) oraz
+Konfiguracja modelu: `TRINITITE_MODEL` (domyślnie `llama3.2:1b`) oraz
 `TRINITITE_OLLAMA_URL` (domyślnie `http://127.0.0.1:11434`). Adres musi wskazywać
 na loopback; adapter odrzuca zdalne adresy i przekierowania poza urządzenie.
 Ścieżka danych konfigurowana jest przez `TRINITITE_DATA_DIR`.

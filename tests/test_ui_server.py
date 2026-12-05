@@ -8,7 +8,18 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from trinitite.local_model import LocalModelError
 from trinitite.ui_server import make_server
+
+
+class StubModel:
+    def __init__(self) -> None:
+        self.error: LocalModelError | None = None
+
+    def chat(self, messages, tools):
+        if self.error is not None:
+            raise self.error
+        return {"content": "Stub model answer.", "tool_calls": []}
 
 
 class UIServerTests(unittest.TestCase):
@@ -21,7 +32,12 @@ class UIServerTests(unittest.TestCase):
             "During a blackout, use a torch and keep clear of damaged power lines.",
             encoding="utf-8",
         )
-        self.server = make_server(data_directory=self.data_directory, port=0)
+        self.model = StubModel()
+        self.server = make_server(
+            data_directory=self.data_directory,
+            port=0,
+            model=self.model,
+        )
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.base_url = f"http://127.0.0.1:{self.server.server_port}"
@@ -44,10 +60,27 @@ class UIServerTests(unittest.TestCase):
         )
 
         self.assertEqual(status, 200)
-        self.assertEqual(response["mode"], "local-search")
-        self.assertIn("1 matching passages", response["answer"])
+        self.assertEqual(response["mode"], "local-llm")
+        self.assertIn("Stub model answer.", response["answer"])
+        self.assertIn("Źródła lokalne:", response["answer"])
         self.assertEqual(response["articles"][0]["id"], "blackout.txt")
         self.assertIn("damaged power lines", response["articles"][0]["text"])
+
+    def test_chat_reports_local_model_errors_as_service_unavailable(self):
+        self.model.error = LocalModelError("Ollama is unavailable.")
+        request = Request(
+            self.base_url + "/api/chat",
+            data=json.dumps({"message": "blackout"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+
+        with self.assertRaises(HTTPError) as raised:
+            urlopen(request)
+
+        self.assertEqual(raised.exception.code, 503)
+        self.assertIn("Ollama is unavailable", raised.exception.read().decode("utf-8"))
+        raised.exception.close()
 
     def test_article_search_uses_local_knowledge_files(self):
         status, response = self._json_request("/api/articles?query=blackout")
@@ -81,7 +114,9 @@ class UIServerTests(unittest.TestCase):
 
         status, health = self._json_request("/api/health")
         self.assertEqual(status, 200)
-        self.assertFalse(health["llm_connected"])
+        self.assertTrue(health["llm_connected"])
+        self.assertTrue(health["model_available"])
+        self.assertEqual(health["mode"], "local-llm")
         self.assertTrue(health["offline"])
 
 
