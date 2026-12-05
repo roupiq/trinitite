@@ -200,18 +200,24 @@ class CrisisAgent:
             lines.append(result.text)
         return "\n".join(lines)
 
+    def can_answer_without_model(self, query: str) -> bool:
+        return _is_route_request(query) or _extract_map_lookup_query(query) is not None
+
     async def answer(
         self,
         query: str,
         *,
         authorize_report: PermissionCallback,
         on_tool_update: ToolUpdateCallback,
+        authorize_change: PermissionCallback | None = None,
+        history: list[dict[str, str]] | None = None,
     ) -> str:
         if self.model is None:
             raise LocalModelError("Lokalny model nie został skonfigurowany.")
         if not query.strip():
             return "Wpisz pytanie lub opis sytuacji."
 
+        authorize_write = authorize_change or authorize_report
         source_refs: dict[str, tuple[str, str]] = {}
         saved_reports: list[int] = []
         report_statuses: list[str] = []
@@ -276,7 +282,7 @@ class CrisisAgent:
                         result = json.dumps({"error": str(error)}, ensure_ascii=False)
                         report_statuses.append(f"Raport nie został zapisany: {error}")
                     else:
-                        if not await authorize_report(call_id, report):
+                        if not await authorize_write(call_id, report):
                             result = json.dumps(
                                 {
                                     "saved": False,
@@ -376,12 +382,34 @@ class CrisisAgent:
                         duration = arguments.get("duration_minutes", 120)
                         if not isinstance(duration, int) or isinstance(duration, bool):
                             raise ValueError("duration_minutes musi być liczbą całkowitą.")
-                        closure = await asyncio.to_thread(
-                            self.router.report_closure,
-                            road_name,
-                            reason,
-                            duration_minutes=duration,
-                        )
+                        if not await authorize_write(
+                            call_id,
+                            f"Zapisz zgłoszone zamknięcie {road_name}: {reason} "
+                            f"(ważne {duration} min).",
+                        ):
+                            status = "failed"
+                            result = json.dumps(
+                                {
+                                    "saved": False,
+                                    "reason": "Operator nie zatwierdził zmiany.",
+                                },
+                                ensure_ascii=False,
+                            )
+                            tool_summaries.append(
+                                "Nie zapisano zgłoszenia zamknięcia: operator "
+                                "nie zatwierdził zmiany."
+                            )
+                            await on_tool_update(
+                                call_id, name, arguments, result, status
+                            )
+                            return result
+                        else:
+                            closure = await asyncio.to_thread(
+                                self.router.report_closure,
+                                road_name,
+                                reason,
+                                duration_minutes=duration,
+                            )
                     except (ValueError, RoutePlanningError) as error:
                         status = "failed"
                         result = json.dumps({"error": str(error)}, ensure_ascii=False)
@@ -404,6 +432,26 @@ class CrisisAgent:
                         road_name = _required_text(
                             arguments, "road_name", max_length=120
                         )
+                        if not await authorize_write(
+                            call_id,
+                            f"Usuń zapis zgłoszonego zamknięcia drogi {road_name}.",
+                        ):
+                            status = "failed"
+                            result = json.dumps(
+                                {
+                                    "cleared": False,
+                                    "reason": "Operator nie zatwierdził zmiany.",
+                                },
+                                ensure_ascii=False,
+                            )
+                            tool_summaries.append(
+                                "Nie usunięto zgłoszenia zamknięcia: operator "
+                                "nie zatwierdził zmiany."
+                            )
+                            await on_tool_update(
+                                call_id, name, arguments, result, status
+                            )
+                            return result
                         cleared = await asyncio.to_thread(
                             self.router.clear_closure, road_name
                         )
@@ -452,7 +500,54 @@ class CrisisAgent:
             await on_tool_update(call_id, name, arguments, result, status)
             return result
 
+        if _is_route_request(query):
+            route_request = _extract_route_request(query)
+            if route_request is None:
+                return (
+                    "Podaj punkt początkowy i docelowy, np. "
+                    "„Wyznacz trasę z Wioślarska 8 do Plac Defilad 1”."
+                )
+            origin, destination, avoid_roads = route_request
+            route = json.loads(
+                await execute_tool(
+                    "plan_route",
+                    {
+                        "origin": origin,
+                        "destination": destination,
+                        "avoid_roads": avoid_roads,
+                    },
+                )
+            )
+            if "error" in route:
+                return (
+                    f"Nie udało się wyznaczyć trasy: {route['error']} "
+                    "Sprawdź adresy lub podaj współrzędne."
+                )
+            return _format_route_result(route)
+
         initial_search = await execute_tool("search_knowledge", {"query": query})
+        map_lookup_query = _extract_map_lookup_query(query)
+        if map_lookup_query:
+            map_result = json.loads(
+                await execute_tool("search_map", {"query": map_lookup_query})
+            )
+            if "error" in map_result:
+                return f"Nie udało się przeszukać mapy OSM: {map_result['error']}"
+            matches = map_result["matches"]
+            if not matches:
+                return (
+                    f"Nie znalazłem „{map_lookup_query}” w offline’owej mapie "
+                    "Warszawy. Możesz spróbować innej nazwy lub współrzędnych."
+                )
+            lines = ["Wyniki offline’owej mapy OpenStreetMap:"]
+            lines.extend(
+                f"- {match['name']} ({match['kind']}), "
+                f"{match['coordinates'][0]:.5f}, {match['coordinates'][1]:.5f}"
+                for match in matches
+            )
+            lines.append("Mapa nie zawiera informacji o bieżącym ruchu.")
+            return "\n".join(lines)
+
         context = (
             "Wynik obowiązkowego wyszukiwania lokalnego:\n"
             f"{initial_search}\n"
@@ -463,6 +558,7 @@ class CrisisAgent:
         )
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": f"{SYSTEM_PROMPT}\n\n{context}"},
+            *(history or []),
             {"role": "user", "content": query},
         ]
 
@@ -519,6 +615,105 @@ def _required_text(
     if len(value) > max_length:
         raise ValueError(f"Argument {key!r} przekracza limit {max_length} znaków.")
     return value.strip()
+
+
+def _extract_map_lookup_query(query: str) -> str | None:
+    if re.search(
+        r"\b(?:trasa|trasę|trasą|wyznacz|nawiguj|dojazd|dojedź)\b",
+        query,
+        flags=re.IGNORECASE,
+    ):
+        return None
+    map_phrase = re.search(
+        r"\b(?:na|w)\s+mapie\b(?P<location>.*)",
+        query,
+        flags=re.IGNORECASE,
+    )
+    if not map_phrase:
+        return None
+    location = map_phrase.group("location").strip()
+    location = re.sub(
+        r"^(?:ul(?:ica|icę|icy|ice)?\.?|alej(?:a|ę|e|i)?|al\.?|plac(?:u)?|pl\.?|rondo)\s+",
+        "",
+        location,
+        flags=re.IGNORECASE,
+    )
+    location = location.strip(" \t\r\n.,;:?!")
+    return location or None
+
+
+def _is_route_request(query: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(?:trasa|trasę|trasą|trasie|dojazd|dojedź|dojedz|route)\b",
+            query,
+            flags=re.IGNORECASE,
+        )
+    )
+
+
+def _extract_route_request(
+    query: str,
+) -> tuple[str, str, list[str]] | None:
+    text = query.strip().rstrip(" \t\r\n.,;:!?")
+    avoid_roads: list[str] = []
+    avoid_match = re.search(
+        r"\b(?:omijając|unikając|avoid(?:ing)?)\s+(.+)$",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if avoid_match:
+        avoid_roads = [
+            road.strip()
+            for road in re.split(
+                r"\s*(?:,|;|\bi\b|\boraz\b|\band\b)\s*",
+                avoid_match.group(1),
+                flags=re.IGNORECASE,
+            )
+            if road.strip()
+        ]
+        text = text[: avoid_match.start()].rstrip(" ,;:")
+
+    patterns = (
+        r"\b(?:z|od|from)\s+(?P<origin>.+?)\s+(?:do|to)\s+"
+        r"(?P<destination>.+)$",
+        r"\bmiędzy\s+(?P<origin>.+?)\s+(?:a|i|oraz)\s+"
+        r"(?P<destination>.+)$",
+        r"\bbetween\s+(?P<origin>.+?)\s+and\s+(?P<destination>.+)$",
+    )
+    match = next(
+        (
+            found
+            for pattern in patterns
+            if (found := re.search(pattern, text, flags=re.IGNORECASE))
+        ),
+        None,
+    )
+    if match is None:
+        return None
+
+    origin = _clean_route_location(match.group("origin"))
+    destination = _clean_route_location(match.group("destination"))
+    if not origin or not destination:
+        return None
+    return origin, destination, avoid_roads
+
+
+def _clean_route_location(value: str) -> str:
+    location = value.strip(" \t\r\n,.;:!?")
+    location = re.sub(
+        r"^(?:adres(?:u)?|lokalizacji)\s+",
+        "",
+        location,
+        flags=re.IGNORECASE,
+    )
+    location = re.sub(
+        r"\s+(?:w\s+)?(?:Warszawie|Warszawa)$",
+        "",
+        location,
+        flags=re.IGNORECASE,
+    )
+    return location.strip(" \t\r\n,.;:!?")
 
 
 def _optional_text_list(

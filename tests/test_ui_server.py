@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 import tempfile
 import threading
@@ -29,6 +30,9 @@ class FakeModel:
 class FakeRouter:
     available = True
 
+    def __init__(self):
+        self.plan_calls = []
+
     def map_snapshot(self):
         return {
             "attribution": "© OpenStreetMap contributors",
@@ -37,6 +41,7 @@ class FakeRouter:
         }
 
     def plan_route(self, origin, destination, *, avoid_roads=None):
+        self.plan_calls.append((origin, destination, avoid_roads))
         return {
             "origin": origin,
             "destination": destination,
@@ -95,6 +100,26 @@ class UIServerTests(unittest.TestCase):
         self.assertEqual(response["articles"][0]["id"], "blackout.txt")
         self.assertIn("damaged power lines", response["articles"][0]["text"])
 
+    def test_chat_routes_explicit_request_when_model_is_unavailable(self):
+        status, response = self._json_request(
+            "/api/chat",
+            method="POST",
+            payload={
+                "message": "Zaplanuje trasę z Wioślarska 8 do Plac Defilad 1"
+            },
+        )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(response["mode"], "local-tools")
+        self.assertEqual(
+            self.router.plan_calls,
+            [("Wioślarska 8", "Plac Defilad 1", [])],
+        )
+        self.assertEqual(response["answer"], "Trasę wyświetliłem na mapie.")
+        self.assertNotIn("Wioślarska", response["answer"])
+        self.assertEqual(response["routes"][0]["distance_km"], 1.2)
+        self.assertFalse(self.model.messages)
+
     def test_chat_uses_local_model_with_retrieved_passages(self):
         self.model.available = True
 
@@ -152,6 +177,19 @@ class UIServerTests(unittest.TestCase):
 
         self.assertEqual(status, 200)
         self.assertEqual(response["attribution"], "© OpenStreetMap contributors")
+
+    def test_map_endpoint_compresses_json_for_gzip_clients(self):
+        request = Request(
+            self.base_url + "/api/map",
+            headers={"Accept-Encoding": "gzip"},
+        )
+        with urlopen(request) as response:
+            compressed = response.read()
+            self.assertEqual(response.headers["Content-Encoding"], "gzip")
+            self.assertEqual(response.headers["Vary"], "Accept-Encoding")
+
+        payload = json.loads(gzip.decompress(compressed))
+        self.assertEqual(payload["attribution"], "© OpenStreetMap contributors")
 
     def test_empty_chat_message_is_rejected(self):
         request = Request(

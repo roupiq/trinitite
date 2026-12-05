@@ -12,9 +12,9 @@ bezpieczeństwa, pokazywaniu źródeł oraz zapisywaniu raportów na urządzeniu
   dostępny; zapis w `data/govpl/` pozwala korzystać z ostatniej kopii offline.
 - Lokalne raporty/incydenty.
 
-Agent ACP korzysta z lokalnego Ollama i lokalnego wyszukiwania. Raport nie jest
-zapisywany bez jednorazowej zgody operatora w kliencie ACP. Prototyp nie zastępuje
-służb ratunkowych ani profesjonalnej porady.
+Agent ACP korzysta z lokalnego Ollama i lokalnego wyszukiwania. Raport ani zmiana
+zgłoszenia drogowego nie są zapisywane bez jednorazowej zgody operatora w
+kliencie ACP. Prototyp nie zastępuje służb ratunkowych ani profesjonalnej porady.
 
 ## Podział pracy dla 3 osób
 
@@ -22,7 +22,7 @@ służb ratunkowych ani profesjonalnej porady.
 
 - Zaimplementowano adapter do lokalnego Ollama; połączenia są ograniczone do
   loopback, bez zdalnych endpointów.
-- Zaimplementowano serwer ACP po stdio w `trinitite/acp_server.py`.
+- Serwer ACP po stdio znajduje się w `trinitite/acp_server.py`.
 - Przygotowano przykład `~/.jetbrains/acp.json` w
   `config/acp.example.json`; należy podmienić ścieżki na lokalne.
 - Zintegrowano narzędzia `search_knowledge` i `save_report`; zapis raportu
@@ -61,17 +61,40 @@ potwierdzeniem bieżącej sytuacji drogowej.
 ## Uruchomienie szkieletu
 
 Wymagany jest Python 3.10+, Ollama i model pobrany przed odłączeniem Internetu.
-Zależność ACP instalowana jest jednorazowo w środowisku projektu:
+Serwer ACP korzysta ze standardowej biblioteki Pythona i nie wymaga połączenia z
+Internetem:
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install -e .
-mkdir -p data/models
-curl -fL \
-  'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf?download=true' \
-  -o data/models/qwen2.5-0.5b-instruct-q4_k_m.gguf
-ollama create qwen2.5-0.5b-instruct -f Modelfile
+ollama pull qwen3:1.7b
 ```
+
+`qwen3:1.7b` to model Q4_K_M (około 1,4 GB) z obsługą wywołań narzędzi.
+Powinien działać na nowszych telefonach z odpowiednią ilością wolnej pamięci.
+`ollama pull` pobiera model na urządzenie, na którym działa Ollama. Na Androidzie
+lub iOS użyj lokalnej aplikacji inferencyjnej obsługującej ten model.
+
+### Testowanie przez ACP
+
+Jednorazowe zapytanie przez lokalnego klienta testowego (komunikacja z agentem
+odbywa się przez ACP/stdio):
+
+```sh
+.venv/bin/python -m trinitite.acp_client "Znajdź na mapie ulicę Marszałkowską"
+```
+
+Uruchomienie interaktywnej sesji:
+
+```sh
+.venv/bin/python -m trinitite.acp_client
+```
+
+Aby dodać agenta w JetBrains AI Assistant, skopiuj
+`config/acp.example.json` do `~/.jetbrains/acp.json` i zastąp wszystkie
+`/absolute/path/to/trinitite` rzeczywistą ścieżką projektu. Agent zgłasza
+wywołania narzędzi przez `session/update`; przed zapisem raportu lub zmianą
+zgłoszenia drogi prosi klienta o jednorazową zgodę przez
+`session/request_permission`.
 
 ### Lokalny interfejs WWW (prototyp)
 
@@ -86,13 +109,15 @@ wyszukiwanie w `data/govpl/`; można wskazać inny katalog przez
 `TRINITITE_DATA_DIR` lub opcję `--data-dir`. Serwer nasłuchuje wyłącznie na
 loopback, a interfejs i API nie wymagają Internetu.
 
-Interfejs używa lokalnego Ollama i pobranego modelu GGUF. Model najpierw
-przeszukuje lokalne pliki `.txt`, `.md`, `.html` i `.htm`, a odpowiedzi oparte
-na znalezionych fragmentach cytuje w panelu źródeł. Gdy baza nie ma pasujących
+Interfejs używa lokalnego Ollama i modelu `qwen3:1.7b`. Model przeszukuje
+lokalne pliki `.txt`, `.md`, `.html` i `.htm`, a odpowiedzi oparte na
+znalezionych fragmentach cytuje w panelu źródeł. Gdy baza nie ma pasujących
 danych, model może odpowiedzieć z wiedzy ogólnej i jawnie zaznacza brak
-lokalnych cytowań. Utwórz model z `Modelfile` po pobraniu pliku GGUF. Gdy
-Ollama/model jest niedostępny, czat jawnie wraca do trybu wyszukiwania. Mapa i planowanie tras
-działają offline po pobraniu grafu OSM. Konwersja dużego pliku używa
+lokalnych cytowań. Jawne wyszukiwanie mapy i planowanie tras działają
+deterministycznie także bez dostępnego modelu; trasa jest pokazywana na mapie
+obok rozmowy. Pozostałe zapytania bez Ollama wracają do trybu wyszukiwania
+lokalnego. Mapa i planowanie tras działają offline po pobraniu grafu OSM.
+Konwersja dużego pliku używa
 strumieniowego parsera i dyskowego indeksu SQLite, więc nie buduje całego grafu
 w pamięci RAM:
 
@@ -114,18 +139,9 @@ widoczna w panelu mapy. API (`POST /api/chat`, `POST /api/route`,
 `GET /api/map`, `GET /api/articles?query=...` i `GET /api/health`) jest lokalne.
 
 Jeśli Ollama nie uruchamia się automatycznie jako usługa, uruchom ją osobno
-poleceniem `ollama serve`. JetBrains uruchamia agenta automatycznie po dodaniu
-konfiguracji:
-
-```sh
-mkdir -p ~/.jetbrains
-cp config/acp.example.json ~/.jetbrains/acp.json
-```
-
-Polecenie ACP pozostaje na pierwszym planie i komunikuje się przez stdin/stdout;
-nie uruchamiaj go jako interaktywnego czatu. Zastąp ścieżki
-`/absolute/path/to/project` absolutną ścieżką repozytorium. JetBrains uruchamia
-agenta jako proces potomny i pokazuje go w AI Chat.
+poleceniem `ollama serve`. JetBrains uruchamia agenta automatycznie po
+skonfigurowaniu `~/.jetbrains/acp.json`; przykład i opis konfiguracji są w
+sekcji „Testowanie przez ACP”.
 
 Pozostałe polecenia lokalne:
 
@@ -138,9 +154,10 @@ Pozostałe polecenia lokalne:
 .venv/bin/python -m unittest discover -s tests
 ```
 
-Konfiguracja modelu: `TRINITITE_MODEL` (domyślnie `qwen2.5-0.5b-instruct`) oraz
-`TRINITITE_OLLAMA_URL` (domyślnie `http://127.0.0.1:11434`). Adres musi wskazywać
-na loopback; adapter odrzuca zdalne adresy i przekierowania poza urządzenie.
+Konfiguracja modelu: `TRINITITE_MODEL` (domyślnie `qwen3:1.7b`),
+`TRINITITE_OLLAMA_NUM_CTX` (domyślnie `8192`) oraz `TRINITITE_OLLAMA_URL`
+(domyślnie `http://127.0.0.1:11434`). Adres musi wskazywać na loopback; adapter
+odrzuca zdalne adresy i przekierowania poza urządzenie.
 Ścieżka danych konfigurowana jest przez `TRINITITE_DATA_DIR`.
 
 `sync-gov` wykonuje jedną próbę pobrania. `--watch` ponawia ją co 300 sekund

@@ -10,17 +10,29 @@ const sourceCount = document.querySelector("#source-count");
 const backendStatus = document.querySelector("#backend-status");
 const modelBadge = document.querySelector("#model-badge");
 const modelCaption = document.querySelector("#model-caption");
-const mapArt = document.querySelector("#map-art");
-const roadLayer = document.querySelector("#osm-road-layer");
+const mapLayers = document.querySelector("#map-layers");
+const roadCanvas = document.querySelector("#osm-road-canvas");
 const routeLine = document.querySelector("#route-line");
 const routeOriginMarker = document.querySelector("#route-origin-marker");
 const routeDestinationMarker = document.querySelector("#route-destination-marker");
 const routeDetails = document.querySelector("#route-details");
 let articles = [];
 let searchTimer;
-let activeModel = "Qwen2.5";
+let activeModel = "qwen3:1.7b";
 let mapBounds;
-const SVG_NS = "http://www.w3.org/2000/svg";
+let osmRoads = [];
+const ROAD_DRAW_STYLES = {
+  motorway: { color: "#e89a70", width: 2.2 },
+  "motorway-link": { color: "#e89a70", width: 2.2 },
+  trunk: { color: "#e8b77c", width: 1.8 },
+  "trunk-link": { color: "#e8b77c", width: 1.8 },
+  primary: { color: "#f0d091", width: 1.6 },
+  "primary-link": { color: "#f0d091", width: 1.6 },
+  secondary: { color: "#fff", width: 1.4 },
+  "secondary-link": { color: "#fff", width: 1.4 },
+  tertiary: { color: "#fff", width: 1.2 },
+  "tertiary-link": { color: "#fff", width: 1.2 },
+};
 
 async function requestJson(path, options) {
   const response = await fetch(path, options);
@@ -107,30 +119,64 @@ function projectPoint([latitude, longitude]) {
 
 function renderOsmMap(map) {
   mapBounds = map.bbox;
-  const fragment = document.createDocumentFragment();
-  for (const road of map.roads) {
-    if (road.coordinates.length < 2) continue;
-    const path = document.createElementNS(SVG_NS, "path");
-    const points = road.coordinates.map(projectPoint);
-    path.setAttribute(
-      "d",
-      points.map(([x, y], index) => `${index ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ")
-    );
-    const highway = String(road.highway || "road").replaceAll("_", "-");
-    path.setAttribute("class", `osm-road osm-road-${highway}`);
-    path.setAttribute("vector-effect", "non-scaling-stroke");
-    if (road.name?.length) {
-      const title = document.createElementNS(SVG_NS, "title");
-      title.textContent = road.name[0];
-      path.append(title);
-    }
-    fragment.append(path);
-  }
-  roadLayer.replaceChildren(fragment);
+  osmRoads = map.roads;
+  drawRoadNetwork();
   document.querySelector("#map-status").textContent = "Offline OpenStreetMap driving network";
   document.querySelector("#map-scale").textContent =
     `${map.roads.length.toLocaleString()} major road segments · all drivable streets used for routing`;
 }
+
+function drawRoadNetwork() {
+  if (!mapBounds) return;
+  const bounds = roadCanvas.getBoundingClientRect();
+  if (!bounds.width || !bounds.height) return;
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  roadCanvas.width = Math.round(bounds.width * pixelRatio);
+  roadCanvas.height = Math.round(bounds.height * pixelRatio);
+  const context = roadCanvas.getContext("2d");
+  if (!context) {
+    document.querySelector("#map-status").textContent = "Canvas rendering unavailable";
+    return;
+  }
+  context.setTransform(
+    roadCanvas.width / 640,
+    0,
+    0,
+    roadCanvas.height / 440,
+    0,
+    0
+  );
+  context.clearRect(0, 0, 640, 440);
+
+  const groups = new Map();
+  for (const road of osmRoads) {
+    if (road.coordinates.length < 2) continue;
+    const highway = String(road.highway || "road").replaceAll("_", "-");
+    const style = ROAD_DRAW_STYLES[highway] || { color: "#fff", width: 1 };
+    const key = `${style.color}:${style.width}`;
+    if (!groups.has(key)) groups.set(key, { style, lines: [] });
+    groups.get(key).lines.push(road.coordinates);
+  }
+
+  context.lineCap = "round";
+  context.lineJoin = "round";
+  for (const { style, lines } of groups.values()) {
+    context.beginPath();
+    for (const coordinates of lines) {
+      const [firstX, firstY] = projectPoint(coordinates[0]);
+      context.moveTo(firstX, firstY);
+      for (let index = 1; index < coordinates.length; index += 1) {
+        const [x, y] = projectPoint(coordinates[index]);
+        context.lineTo(x, y);
+      }
+    }
+    context.strokeStyle = style.color;
+    context.lineWidth = style.width;
+    context.stroke();
+  }
+}
+
+new ResizeObserver(drawRoadNetwork).observe(document.querySelector(".map-canvas"));
 
 function renderRoute(route) {
   if (!mapBounds || !route.coordinates?.length) return;
@@ -158,7 +204,7 @@ function renderRoute(route) {
   document.querySelector("#map-scale").textContent = "Route shown · estimated, not live traffic";
 }
 
-function appendMessage(role, text, matches = [], generated = false) {
+function appendMessage(role, text, matches = [], mode = "local-search") {
   const message = document.createElement("div");
   message.className = `message ${role === "user" ? "user-message" : "assistant-message"}`;
   const avatar = document.createElement("div");
@@ -170,9 +216,11 @@ function appendMessage(role, text, matches = [], generated = false) {
   meta.className = "message-meta";
   meta.textContent = role === "user"
     ? "YOU · NOW"
-    : generated
+    : mode === "local-llm"
       ? `LOCAL ${activeModel.toUpperCase()} · SOURCE-GROUNDED`
-      : "LOCAL SEARCH · NO LLM";
+      : mode === "local-tools"
+        ? "LOCAL OFFLINE MAP"
+        : "LOCAL SEARCH · NO LLM";
   content.append(meta);
 
   const body = document.createElement(role === "user" ? "div" : "p");
@@ -196,9 +244,12 @@ function appendMessage(role, text, matches = [], generated = false) {
   if (role === "assistant") {
     const note = document.createElement("div");
     note.className = "answer-note";
-    note.textContent = generated
-      ? "ⓘ Generated locally from matched local passages."
-      : "ⓘ Search excerpts only; the local model is not connected.";
+    note.textContent =
+      mode === "local-llm"
+        ? "ⓘ Generated locally from matched local passages."
+        : mode === "local-tools"
+          ? "ⓘ Calculated locally with offline map data."
+          : "ⓘ Search excerpts only; the local model is not connected.";
     content.append(note);
   }
   message.append(avatar, content);
@@ -228,7 +279,7 @@ form.addEventListener("submit", async (event) => {
     });
     if (response.mode === "local-llm") {
       setModelStatus(true);
-    } else if (response.articles.length) {
+    } else if (response.mode === "local-search") {
       setModelStatus(false);
     }
     if (response.routes?.length) renderRoute(response.routes[response.routes.length - 1]);
@@ -237,7 +288,7 @@ form.addEventListener("submit", async (event) => {
       "assistant",
       response.answer,
       response.articles,
-      response.mode === "local-llm"
+      response.mode
     );
   } catch (error) {
     appendMessage("assistant", `Local backend error: ${error.message}`);
@@ -286,11 +337,10 @@ filter.addEventListener("input", () => {
 
 document.querySelectorAll(".map-zoom-controls button").forEach((button) => {
   button.addEventListener("click", () => {
-    const map = document.querySelector(".map-art");
-    const current = Number(map.dataset.zoom || "1");
+    const current = Number(mapLayers.dataset.zoom || "1");
     const next = button.textContent === "+" ? Math.min(current + 0.1, 1.5) : Math.max(current - 0.1, 0.8);
-    map.dataset.zoom = String(next);
-    map.style.transform = `scale(${next})`;
+    mapLayers.dataset.zoom = String(next);
+    mapLayers.style.transform = `scale(${next})`;
   });
 });
 

@@ -74,12 +74,14 @@
               <button class="icon-button map-expand" title="Expand map" aria-label="Expand map">⛶</button>
             </div>
             <div class="map-canvas">
-              <svg class="map-art" id="map-art" viewBox="0 0 640 440" role="img" aria-label="Offline OpenStreetMap road network for Warsaw">
-                <g id="osm-road-layer"></g>
-                <polyline id="route-line" points=""></polyline>
-                <circle id="route-origin-marker" r="7"></circle>
-                <circle id="route-destination-marker" r="7"></circle>
-              </svg>
+              <div class="map-layers" id="map-layers">
+                <canvas class="map-art" id="osm-road-canvas" aria-hidden="true"></canvas>
+                <svg class="map-art" id="map-art" viewBox="0 0 640 440" preserveAspectRatio="none" role="img" aria-label="Offline OpenStreetMap road network for Warsaw">
+                  <polyline id="route-line" points=""></polyline>
+                  <circle id="route-origin-marker" r="7"></circle>
+                  <circle id="route-destination-marker" r="7"></circle>
+                </svg>
+              </div>
               <div class="map-zoom-controls"><button aria-label="Zoom in">+</button><button aria-label="Zoom out">−</button></div>
               <div class="map-legend"><span><i class="legend-road"></i> Road network</span><span><i class="legend-route"></i> Planned route</span></div>
               <div class="map-scale" id="map-scale">Loading local Warsaw map…</div>

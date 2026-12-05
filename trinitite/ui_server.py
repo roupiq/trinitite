@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import gzip
 import json
 import os
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -76,12 +77,25 @@ def make_server(
                 self.server.server_port,
             }
 
-        def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+        def _send_json(
+            self,
+            status: int,
+            payload: dict[str, Any],
+            *,
+            compress: bool = False,
+        ) -> None:
             body = _json_bytes(payload)
+            accepts_gzip = "gzip" in self.headers.get("Accept-Encoding", "").lower()
+            if compress and accepts_gzip:
+                body = gzip.compress(body, compresslevel=6, mtime=0)
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            if compress:
+                self.send_header("Vary", "Accept-Encoding")
+                if accepts_gzip:
+                    self.send_header("Content-Encoding", "gzip")
             self.end_headers()
             self.wfile.write(body)
 
@@ -121,7 +135,7 @@ def make_server(
                         {"error": "Warsaw's offline OSM map has not been downloaded."},
                     )
                     return
-                self._send_json(200, router.map_snapshot())
+                self._send_json(200, router.map_snapshot(), compress=True)
                 return
             if parsed.path == "/api/articles":
                 query = parse_qs(parsed.query).get("query", [""])[0]
@@ -208,7 +222,9 @@ def make_server(
             except ValueError as error:
                 self._send_json(400, {"error": str(error)})
                 return
-            if not model.is_available():
+            deterministic_query = agent.can_answer_without_model(query)
+            model_available = model.is_available()
+            if not model_available and not deterministic_query:
                 self._send_json(
                     200,
                     {
@@ -255,10 +271,12 @@ def make_server(
                     {"error": str(error), "articles": results, "routes": routes},
                 )
                 return
+            if routes:
+                answer = "Trasę wyświetliłem na mapie."
             self._send_json(
                 200,
                 {
-                    "mode": "local-llm",
+                    "mode": "local-tools" if deterministic_query else "local-llm",
                     "answer": answer,
                     "articles": results,
                     "routes": routes,

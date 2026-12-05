@@ -96,6 +96,27 @@ class WarsawRouterTests(unittest.TestCase):
         with self.assertRaises(RoutePlanningError):
             self.router.report_closure("A99", "Reported blocked")
 
+    def test_house_number_uses_exact_street_as_an_approximate_point(self):
+        route = self.router.plan_route(
+            "Aleja Lokalna 12 w Warszawie",
+            "Punkt B",
+        )
+        search = self.router.search_locations("Aleja Lokalna 12 w Warszawie")
+
+        self.assertIn("Aleja Lokalna", route["origin"])
+        self.assertIn("12", route["origin"])
+        self.assertGreaterEqual(route["coordinates"][0][0], 51.9)
+        self.assertEqual(len(search["matches"]), 1)
+        self.assertEqual(search["matches"][0]["kind"], "road")
+        self.assertIn("przybliżony punkt", search["matches"][0]["name"])
+        self.assertGreaterEqual(search["matches"][0]["coordinates"][0], 51.9)
+
+    def test_unknown_house_number_does_not_fuzzy_match_another_street(self):
+        with self.assertRaisesRegex(RoutePlanningError, "not in the offline map"):
+            self.router.plan_route("Tides Street 8", "Punkt B")
+
+        self.assertEqual(self.router.search_locations("The Tides")["matches"], [])
+
     def test_agent_exposes_route_tool_and_returns_deterministic_route_details(self):
         class RouteModel:
             def __init__(self):
@@ -147,9 +168,43 @@ class WarsawRouterTests(unittest.TestCase):
             )
         )
 
-        self.assertIn("plan_route", model.tool_names)
+        self.assertEqual(model.calls, 0)
         self.assertIn("Aleja Lokalna", answer)
         self.assertTrue(any(name == "plan_route" and status == "completed" for name, _, status in updates))
+
+    def test_explicit_route_request_uses_router_without_model_generation(self):
+        class UnusedModel:
+            def chat(self, messages, tools):
+                raise AssertionError("Explicit route requests should not use generation.")
+
+        agent = CrisisAgent(
+            LocalKnowledgeBase(self.root / "empty-knowledge"),
+            model=UnusedModel(),
+            router=self.router,
+        )
+        updates = []
+
+        async def authorize_report(call_id, report):
+            return False
+
+        async def on_tool_update(call_id, name, arguments, result, status):
+            updates.append((name, result, status))
+
+        answer = asyncio.run(
+            agent.answer(
+                "Wyznacz trasę samochodową między Aleja Lokalna 12 w Warszawie "
+                "a Punkt B, omijając S8.",
+                authorize_report=authorize_report,
+                on_tool_update=on_tool_update,
+            )
+        )
+
+        self.assertIn("Trasa OSM: Aleja Lokalna (przybliżony adres 12) → Punkt B", answer)
+        self.assertIn("Aleja Lokalna", answer)
+        self.assertIn("Pominięte drogi: S8", answer)
+        self.assertTrue(
+            any(name == "plan_route" and status == "completed" for name, _, status in updates)
+        )
 
     def test_agent_can_search_the_offline_map_without_knowledge_matches(self):
         class MapModel:
@@ -201,6 +256,85 @@ class WarsawRouterTests(unittest.TestCase):
         self.assertIn("Punkt A jest na mapie.", answer)
         self.assertIn("Punkt A (place, 52.00000, 21.00000)", answer)
         self.assertIn("nie ma lokalnych cytowań", answer)
+
+    def test_explicit_map_lookup_uses_the_tool_before_model_generation(self):
+        class UnusedModel:
+            def chat(self, messages, tools):
+                raise AssertionError("Explicit map lookups should not need generation.")
+
+        agent = CrisisAgent(
+            LocalKnowledgeBase(self.root / "empty-knowledge"),
+            model=UnusedModel(),
+            router=self.router,
+        )
+        updates = []
+
+        async def authorize_report(call_id, report):
+            return False
+
+        async def on_tool_update(call_id, name, arguments, result, status):
+            updates.append((name, status))
+
+        answer = asyncio.run(
+            agent.answer(
+                "Znajdź na mapie ulicę Punkt A.",
+                authorize_report=authorize_report,
+                on_tool_update=on_tool_update,
+            )
+        )
+
+        self.assertIn("Punkt A (place), 52.00000, 21.00000", answer)
+        self.assertIn(("search_map", "completed"), updates)
+
+    def test_agent_does_not_save_closure_without_operator_approval(self):
+        class ClosureModel:
+            def __init__(self):
+                self.calls = 0
+
+            def chat(self, messages, tools):
+                self.calls += 1
+                if self.calls == 1:
+                    return {
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "function": {
+                                    "name": "report_road_closure",
+                                    "arguments": {
+                                        "road_name": "S8",
+                                        "reason": "Testowe zgłoszenie",
+                                    },
+                                }
+                            }
+                        ],
+                    }
+                return {"content": "Nie zapisano zgłoszenia.", "tool_calls": []}
+
+        agent = CrisisAgent(
+            LocalKnowledgeBase(self.root / "empty-knowledge"),
+            model=ClosureModel(),
+            router=self.router,
+        )
+        permissions = []
+
+        async def authorize_change(call_id, description):
+            permissions.append(description)
+            return False
+
+        async def on_tool_update(call_id, name, arguments, result, status):
+            return None
+
+        asyncio.run(
+            agent.answer(
+                "Zgłoś zamknięcie S8.",
+                authorize_report=authorize_change,
+                authorize_change=authorize_change,
+                on_tool_update=on_tool_update,
+            )
+        )
+
+        self.assertEqual(len(permissions), 1)
+        self.assertFalse(self.router.closures_path.exists())
 
 
 if __name__ == "__main__":

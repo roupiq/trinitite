@@ -1,0 +1,20 @@
+{
+  "default_mcp_settings": {
+    "use_custom_mcp": false,
+    "use_idea_mcp": false
+  },
+  "agent_servers": {
+    "Trinitite": {
+      "command": "/absolute/path/to/trinitite/.venv/bin/python",
+      "args": ["-m", "trinitite.acp_server"],
+      "env": {
+        "PYTHONPATH": "/absolute/path/to/trinitite",
+        "TRINITITE_DATA_DIR": "/absolute/path/to/trinitite/data/govpl",
+        "TRINITITE_REPORTS_DB": "/absolute/path/to/trinitite/data/reports.sqlite3",
+        "TRINITITE_OSM_MAP": "/absolute/path/to/trinitite/data/osm/warsaw_drive.json.gz",
+        "TRINITITE_MODEL": "qwen3:1.7b",
+        "TRINITITE_OLLAMA_NUM_CTX": "8192"
+      }
+    }
+  }
+}

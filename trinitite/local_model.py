@@ -28,9 +28,15 @@ class OllamaClient:
         *,
         timeout: float | None = None,
     ) -> None:
-        self.model = model or os.environ.get(
-            "TRINITITE_MODEL", "qwen2.5-0.5b-instruct"
-        )
+        self.model = model or os.environ.get("TRINITITE_MODEL", "qwen3:1.7b")
+        try:
+            self.num_ctx = int(os.environ.get("TRINITITE_OLLAMA_NUM_CTX", "8192"))
+        except ValueError as error:
+            raise ValueError(
+                "TRINITITE_OLLAMA_NUM_CTX must be a positive integer."
+            ) from error
+        if self.num_ctx < 1:
+            raise ValueError("TRINITITE_OLLAMA_NUM_CTX must be a positive integer.")
         self.base_url = (
             base_url
             or os.environ.get("TRINITITE_OLLAMA_URL", "http://127.0.0.1:11434")
@@ -118,6 +124,7 @@ class OllamaClient:
             "model": self.model,
             "messages": messages,
             "stream": False,
+            "options": {"num_ctx": self.num_ctx},
         }
         if tools:
             payload["tools"] = tools
