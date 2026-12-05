@@ -66,6 +66,7 @@ pobierz model i uruchom interfejs:
 ```sh
 make install-deps
 make model
+make map
 make ui
 ```
 
@@ -77,9 +78,10 @@ nie jest powtarzana. Komenda obsługuje Debian, Ubuntu i WSL z Ubuntu/Debian;
 inne dystrybucje wymagają ręcznej instalacji tych zależności.
 
 `make setup` tworzy lokalne środowisko `.venv`, `make model` pobiera model
-`llama3.2:1b` (około 1,3 GB), `make build` buduje wheel w `dist/`, a
-`make test` uruchamia testy. Ponowne pobranie z `make model` nie pobiera
-ponownie modelu już zainstalowanego w Ollama. Jeśli jej serwer nie uruchamia
+`llama3.2:1b` (około 1,3 GB), a `make map` pobiera i buduje lokalną mapę OSM
+Warszawy. `make build` buduje wheel w `dist/`, a `make test` uruchamia testy.
+Ponowne pobranie z `make model` nie pobiera ponownie modelu już zainstalowanego
+w Ollama. Jeśli jej serwer nie uruchamia
 się automatycznie, uruchom `ollama serve` w osobnym terminalu. Inny model
 można wskazać przez `make model MODEL=llama3.2:3b` lub zmienną
 `TRINITITE_MODEL`. Można też wykonać kroki bez `make`:
@@ -113,13 +115,14 @@ na znalezionych fragmentach cytuje w panelu źródeł. Gdy baza nie ma pasujący
 danych, model może odpowiedzieć z wiedzy ogólnej i jawnie zaznacza brak
 lokalnych cytowań. Gdy Ollama lub model jest niedostępny, czat pokazuje jawny
 błąd zamiast udawać odpowiedź modelu; lokalne wyszukiwanie plików nadal działa.
-Mapa i planowanie tras działają offline po pobraniu grafu OSM. Konwersja dużego
-pliku używa strumieniowego parsera i dyskowego indeksu SQLite, więc nie buduje
-całego grafu w pamięci RAM:
+Mapa i planowanie tras działają offline po pobraniu grafu OSM. `make map`
+instaluje potrzebną zależność do pobierania danych, pobiera wyciąg OSM i zapisuje
+gotowy graf w `data/osm/warsaw_drive.json.gz`. Konwersja używa strumieniowego
+parsera i dyskowego indeksu SQLite, więc nie buduje całego grafu w pamięci RAM.
+Uruchom ją raz, gdy Internet jest dostępny:
 
 ```sh
-python3 -m pip install -r requirements-map.txt
-python3 -m trinitite.osm_map
+make map
 ```
 
 W panelu mapy wpisz początek i cel jako nazwę miejsca/ulicy z mapy albo

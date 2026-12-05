@@ -4,7 +4,7 @@ VENV_DIR ?= .venv
 DIST_DIR ?= dist
 VENV_PYTHON := $(VENV_DIR)/bin/python
 
-.PHONY: install-deps setup build model test ui
+.PHONY: install-deps setup build model map test ui
 
 install-deps:
 	bash scripts/install-dependencies.sh
@@ -18,6 +18,10 @@ build: setup
 
 model:
 	bash scripts/download-model.sh "$(MODEL)"
+
+map: setup
+	$(VENV_PYTHON) -m pip install -r requirements-map.txt
+	$(VENV_PYTHON) -m trinitite.osm_map
 
 test:
 	$(VENV_PYTHON) -m unittest discover -s tests -v
