@@ -10,29 +10,22 @@ const sourceCount = document.querySelector("#source-count");
 const backendStatus = document.querySelector("#backend-status");
 const modelBadge = document.querySelector("#model-badge");
 const modelCaption = document.querySelector("#model-caption");
-const mapLayers = document.querySelector("#map-layers");
-const roadCanvas = document.querySelector("#osm-road-canvas");
-const routeLine = document.querySelector("#route-line");
-const routeOriginMarker = document.querySelector("#route-origin-marker");
-const routeDestinationMarker = document.querySelector("#route-destination-marker");
+const mapElement = document.querySelector("#osm-map");
+const mapPanel = document.querySelector(".map-panel");
+const mapExpand = document.querySelector(".map-expand");
+const mapScale = document.querySelector("#map-scale");
 const routeDetails = document.querySelector("#route-details");
 let articles = [];
 let searchTimer;
 let activeModel = "qwen3:1.7b";
-let mapBounds;
-let osmRoads = [];
-const ROAD_DRAW_STYLES = {
-  motorway: { color: "#e89a70", width: 2.2 },
-  "motorway-link": { color: "#e89a70", width: 2.2 },
-  trunk: { color: "#e8b77c", width: 1.8 },
-  "trunk-link": { color: "#e8b77c", width: 1.8 },
-  primary: { color: "#f0d091", width: 1.6 },
-  "primary-link": { color: "#f0d091", width: 1.6 },
-  secondary: { color: "#fff", width: 1.4 },
-  "secondary-link": { color: "#fff", width: 1.4 },
-  tertiary: { color: "#fff", width: 1.2 },
-  "tertiary-link": { color: "#fff", width: 1.2 },
-};
+let osmMap;
+let tileLayer;
+let routeLayer;
+let routeRenderer;
+let pendingRoute;
+const DEFAULT_MAP_CENTER = [52.2297, 21.0122];
+const DEFAULT_MAP_ZOOM = 12;
+let mapTilesLoaded = false;
 
 async function requestJson(path, options) {
   const response = await fetch(path, options);
@@ -108,89 +101,162 @@ function setModelStatus(connected, model = "Qwen2.5") {
     : "Local search connected · Ollama model unavailable";
 }
 
-function projectPoint([latitude, longitude]) {
-  const width = mapBounds.east - mapBounds.west;
-  const height = mapBounds.north - mapBounds.south;
-  return [
-    ((longitude - mapBounds.west) / width) * 640,
-    ((mapBounds.north - latitude) / height) * 440,
-  ];
+function initializeOsmMap() {
+  const mapStatus = document.querySelector("#map-status");
+  mapStatus.textContent = "Loading local OpenStreetMap tiles…";
+  osmMap = L.map(mapElement, {
+    center: DEFAULT_MAP_CENTER,
+    zoom: DEFAULT_MAP_ZOOM,
+    minZoom: 8,
+    maxZoom: 17,
+    zoomSnap: 1,
+    zoomDelta: 1,
+    wheelPxPerZoomLevel: 60,
+    preferCanvas: true,
+    zoomControl: false,
+    attributionControl: false,
+  });
+  osmMap.createPane("routePane");
+  osmMap.getPane("routePane").style.zIndex = "450";
+  routeRenderer = L.canvas({ pane: "routePane" });
+  routeLayer = L.layerGroup().addTo(osmMap);
+  tileLayer = L.tileLayer("/tiles/{z}/{x}/{y}.webp", {
+    minZoom: 8,
+    maxZoom: 17,
+    updateWhenIdle: true,
+    keepBuffer: 2,
+    attribution: "© OpenStreetMap contributors",
+  });
+  tileLayer.on("tileload", () => {
+    mapTilesLoaded = true;
+    mapStatus.textContent = "OpenStreetMap · local offline tiles";
+    updateMapScale();
+  });
+  tileLayer.on("tileerror", () => {
+    if (mapTilesLoaded) return;
+    mapStatus.textContent =
+      "Offline tiles unavailable · build data/osm/warsaw.mbtiles";
+  });
+  osmMap.on("zoomend", updateMapScale);
+  tileLayer.addTo(osmMap);
+  osmMap.setView(DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM);
+
+  if (pendingRoute) {
+    const route = pendingRoute;
+    pendingRoute = null;
+    renderRoute(route);
+  }
 }
 
-function renderOsmMap(map) {
-  mapBounds = map.bbox;
-  osmRoads = map.roads;
-  drawRoadNetwork();
-  document.querySelector("#map-status").textContent = "Offline OpenStreetMap driving network";
-  document.querySelector("#map-scale").textContent =
-    `${map.roads.length.toLocaleString()} major road segments · all drivable streets used for routing`;
+function updateMapScale() {
+  const zoom = osmMap ? osmMap.getZoom().toFixed(1) : "—";
+  mapScale.textContent = `Offline OpenStreetMap · zoom ${zoom}`;
 }
 
-function drawRoadNetwork() {
-  if (!mapBounds) return;
-  const bounds = roadCanvas.getBoundingClientRect();
-  if (!bounds.width || !bounds.height) return;
-  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
-  roadCanvas.width = Math.round(bounds.width * pixelRatio);
-  roadCanvas.height = Math.round(bounds.height * pixelRatio);
-  const context = roadCanvas.getContext("2d");
-  if (!context) {
-    document.querySelector("#map-status").textContent = "Canvas rendering unavailable";
-    return;
-  }
-  context.setTransform(
-    roadCanvas.width / 640,
-    0,
-    0,
-    roadCanvas.height / 440,
-    0,
-    0
-  );
-  context.clearRect(0, 0, 640, 440);
-
-  const groups = new Map();
-  for (const road of osmRoads) {
-    if (road.coordinates.length < 2) continue;
-    const highway = String(road.highway || "road").replaceAll("_", "-");
-    const style = ROAD_DRAW_STYLES[highway] || { color: "#fff", width: 1 };
-    const key = `${style.color}:${style.width}`;
-    if (!groups.has(key)) groups.set(key, { style, lines: [] });
-    groups.get(key).lines.push(road.coordinates);
-  }
-
-  context.lineCap = "round";
-  context.lineJoin = "round";
-  for (const { style, lines } of groups.values()) {
-    context.beginPath();
-    for (const coordinates of lines) {
-      const [firstX, firstY] = projectPoint(coordinates[0]);
-      context.moveTo(firstX, firstY);
-      for (let index = 1; index < coordinates.length; index += 1) {
-        const [x, y] = projectPoint(coordinates[index]);
-        context.lineTo(x, y);
-      }
+document.querySelectorAll(".map-zoom-controls button").forEach((button) => {
+  button.addEventListener("click", () => {
+    if (!osmMap) return;
+    if (button.dataset.mapAction === "reset") {
+      osmMap.setView(DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM);
+    } else if (button.dataset.mapAction === "zoom-in") {
+      osmMap.zoomIn();
+    } else {
+      osmMap.zoomOut();
     }
-    context.strokeStyle = style.color;
-    context.lineWidth = style.width;
-    context.stroke();
-  }
+  });
+});
+
+function updateMapFullscreenState() {
+  const isFullscreen =
+    document.fullscreenElement === mapPanel ||
+    mapPanel.classList.contains("map-fullscreen");
+  mapExpand.setAttribute("aria-label", isFullscreen ? "Exit full screen" : "Expand map");
+  mapExpand.title = isFullscreen ? "Exit full screen" : "Expand map";
+  mapExpand.setAttribute("aria-pressed", String(isFullscreen));
+  window.requestAnimationFrame(() => osmMap?.invalidateSize({ pan: false }));
 }
 
-new ResizeObserver(drawRoadNetwork).observe(document.querySelector(".map-canvas"));
+mapExpand.addEventListener("click", async () => {
+  try {
+    if (document.fullscreenElement === mapPanel) {
+      await document.exitFullscreen();
+    } else if (mapPanel.classList.contains("map-fullscreen")) {
+      mapPanel.classList.remove("map-fullscreen");
+      updateMapFullscreenState();
+    } else if (document.fullscreenEnabled && mapPanel.requestFullscreen) {
+      await mapPanel.requestFullscreen();
+    } else {
+      mapPanel.classList.add("map-fullscreen");
+      updateMapFullscreenState();
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    document.querySelector("#map-status").textContent =
+      `Full-screen mode unavailable: ${message}`;
+  }
+});
+
+document.addEventListener("fullscreenchange", updateMapFullscreenState);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && mapPanel.classList.contains("map-fullscreen")) {
+    mapPanel.classList.remove("map-fullscreen");
+    updateMapFullscreenState();
+  }
+});
 
 function renderRoute(route) {
-  if (!mapBounds || !route.coordinates?.length) return;
-  const points = route.coordinates.map(projectPoint);
-  routeLine.setAttribute(
-    "points",
-    points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ")
-  );
-  const [startX, startY] = points[0];
-  const [endX, endY] = points[points.length - 1];
-  routeOriginMarker.setAttribute("cx", String(startX));
-  routeOriginMarker.setAttribute("cy", String(startY));
-  routeDestinationMarker.setAttribute("cx", String(endX));
-  routeDestinationMarker.setAttribute("cy", String(endY));
+  if (!osmMap || !routeLayer) {
+    pendingRoute = route;
+    renderRouteDetails(route);
+    return;
+  }
+  pendingRoute = null;
+  routeLayer.clearLayers();
+  const coordinates = route.coordinates;
+  if (coordinates?.length) {
+    L.polyline(coordinates, {
+      color: "#fff",
+      weight: 9,
+      opacity: 0.95,
+      lineCap: "round",
+      lineJoin: "round",
+      interactive: false,
+      renderer: routeRenderer,
+    }).addTo(routeLayer);
+    L.polyline(coordinates, {
+      color: "#307ac2",
+      weight: 5,
+      opacity: 1,
+      lineCap: "round",
+      lineJoin: "round",
+      interactive: false,
+      renderer: routeRenderer,
+    }).addTo(routeLayer);
+    L.circleMarker(coordinates[0], {
+      radius: 7,
+      color: "#fff",
+      weight: 2,
+      fillColor: "#278456",
+      fillOpacity: 1,
+      renderer: routeRenderer,
+    }).addTo(routeLayer);
+    L.circleMarker(coordinates[coordinates.length - 1], {
+      radius: 7,
+      color: "#fff",
+      weight: 2,
+      fillColor: "#d75243",
+      fillOpacity: 1,
+      renderer: routeRenderer,
+    }).addTo(routeLayer);
+    osmMap.fitBounds(L.polyline(coordinates).getBounds(), {
+      padding: [48, 48],
+      maxZoom: 16,
+    });
+  }
+  renderRouteDetails(route);
+}
+
+function renderRouteDetails(route) {
   routeDetails.replaceChildren();
   routeDetails.hidden = false;
   const summary = document.createElement("strong");
@@ -201,7 +267,6 @@ function renderRoute(route) {
   const roads = document.createElement("p");
   roads.textContent = route.steps.map((step) => `${step.road} (${step.distance_km} km)`).join(" → ");
   routeDetails.append(summary, estimate, roads);
-  document.querySelector("#map-scale").textContent = "Route shown · estimated, not live traffic";
 }
 
 function appendMessage(role, text, matches = [], mode = "local-search") {
@@ -335,15 +400,6 @@ filter.addEventListener("input", () => {
   }, 180);
 });
 
-document.querySelectorAll(".map-zoom-controls button").forEach((button) => {
-  button.addEventListener("click", () => {
-    const current = Number(mapLayers.dataset.zoom || "1");
-    const next = button.textContent === "+" ? Math.min(current + 0.1, 1.5) : Math.max(current - 0.1, 0.8);
-    mapLayers.dataset.zoom = String(next);
-    mapLayers.style.transform = `scale(${next})`;
-  });
-});
-
 document.querySelector("#route-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const origin = document.querySelector("#route-origin").value.trim();
@@ -379,9 +435,4 @@ requestJson("/api/health")
     backendStatus.textContent = "Local backend unavailable";
   });
 
-requestJson("/api/map")
-  .then(renderOsmMap)
-  .catch((error) => {
-    document.querySelector("#map-status").textContent = "Warsaw OSM map unavailable";
-    document.querySelector("#map-scale").textContent = error.message;
-  });
+initializeOsmMap();

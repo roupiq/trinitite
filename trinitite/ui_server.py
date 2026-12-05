@@ -7,6 +7,7 @@ import asyncio
 import gzip
 import json
 import os
+import sqlite3
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from trinitite.routing import RoutePlanningError, WarsawRouter
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_UI_DIRECTORY = ROOT / "ui"
 DEFAULT_OSM_MAP = ROOT / "data" / "osm" / "warsaw_drive.json.gz"
+DEFAULT_MAP_TILES = ROOT / "data" / "osm" / "warsaw.mbtiles"
 MAX_REQUEST_BYTES = 16_384
 MAX_QUERY_LENGTH = 500
 
@@ -42,6 +44,24 @@ def _json_bytes(payload: dict[str, Any]) -> bytes:
     return json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
 
+def _read_map_tile(
+    database_path: Path, zoom: int, x: int, y: int
+) -> bytes | None:
+    if not database_path.is_file():
+        return None
+    tms_y = (1 << zoom) - 1 - y
+    database_uri = f"{database_path.as_uri()}?mode=ro"
+    with sqlite3.connect(database_uri, uri=True) as connection:
+        row = connection.execute(
+            """
+            SELECT tile_data FROM tiles
+            WHERE zoom_level = ? AND tile_column = ? AND tile_row = ?
+            """,
+            (zoom, x, tms_y),
+        ).fetchone()
+    return row[0] if row else None
+
+
 def make_server(
     *,
     data_directory: Path,
@@ -49,10 +69,12 @@ def make_server(
     port: int = 8000,
     model: OllamaClient | None = None,
     router: WarsawRouter | None = None,
+    map_tiles: Path = DEFAULT_MAP_TILES,
 ) -> ThreadingHTTPServer:
     """Create a loopback-only server for the UI and local search API."""
     data_directory = data_directory.resolve()
     ui_directory = ui_directory.resolve()
+    map_tiles = map_tiles.resolve()
     if not ui_directory.is_dir():
         raise FileNotFoundError(f"UI directory does not exist: {ui_directory}")
 
@@ -136,6 +158,38 @@ def make_server(
                     )
                     return
                 self._send_json(200, router.map_snapshot(), compress=True)
+                return
+            if parsed.path.startswith("/tiles/"):
+                parts = parsed.path.strip("/").split("/")
+                if (
+                    len(parts) != 4
+                    or not parts[3].endswith(".webp")
+                    or not all(part.isdigit() for part in parts[1:3])
+                    or not parts[1].isdigit()
+                ):
+                    self._send_json(400, {"error": "Invalid map tile path."})
+                    return
+                zoom = int(parts[1])
+                x = int(parts[2])
+                y_text = parts[3][:-5]
+                if (
+                    not y_text.isdigit()
+                    or not 0 <= zoom <= 19
+                    or not 0 <= x < (1 << zoom)
+                    or not 0 <= int(y_text) < (1 << zoom)
+                ):
+                    self._send_json(400, {"error": "Invalid map tile coordinates."})
+                    return
+                tile = _read_map_tile(map_tiles, zoom, x, int(y_text))
+                if tile is None:
+                    self.send_error(404, "Offline map tile not found.")
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "image/webp")
+                self.send_header("Content-Length", str(len(tile)))
+                self.send_header("Cache-Control", "public, max-age=86400")
+                self.end_headers()
+                self.wfile.write(tile)
                 return
             if parsed.path == "/api/articles":
                 query = parse_qs(parsed.query).get("query", [""])[0]
@@ -299,11 +353,21 @@ def main(argv: list[str] | None = None) -> int:
         default=Path(os.environ.get("TRINITITE_DATA_DIR", ROOT / "data" / "govpl")),
         help="Directory containing local knowledge files.",
     )
+    parser.add_argument(
+        "--map-tiles",
+        type=Path,
+        default=DEFAULT_MAP_TILES,
+        help="MBTiles database to serve.",
+    )
     args = parser.parse_args(argv)
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")
 
-    server = make_server(data_directory=args.data_dir, port=args.port)
+    server = make_server(
+        data_directory=args.data_dir,
+        port=args.port,
+        map_tiles=args.map_tiles,
+    )
     print(f"Trinitite UI listening at http://127.0.0.1:{server.server_port}")
     try:
         server.serve_forever()

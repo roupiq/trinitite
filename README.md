@@ -116,7 +116,51 @@ danych, model może odpowiedzieć z wiedzy ogólnej i jawnie zaznacza brak
 lokalnych cytowań. Jawne wyszukiwanie mapy i planowanie tras działają
 deterministycznie także bez dostępnego modelu; trasa jest pokazywana na mapie
 obok rozmowy. Pozostałe zapytania bez Ollama wracają do trybu wyszukiwania
-lokalnego. Mapa i planowanie tras działają offline po pobraniu grafu OSM.
+lokalnego. Interfejs używa lokalnie dołączonej biblioteki Leaflet 1.9.4 oraz
+lokalnie wygenerowanych kafelków WebP w bazie MBTiles. Przeglądarka pobiera
+wyłącznie widoczne kafelki z lokalnego serwera; przesuwanie i zoom nie
+przetwarzają grafu dróg. Mapa obejmuje bbox kompletnego wyciągu OSM, poziomy
+zoom 8–17 oraz drogi, ich nazwy, budynki, obszary zielone, wodę, kolej i
+oznaczone punkty. Lokalny graf routingu nadal odpowiada za planowanie trasy,
+która jest nakładana na kafelki. Nie są używane publiczne serwery kafelków.
+
+Wygenerowana baza `data/osm/warsaw.mbtiles` nie jest dodawana do Gita
+(katalog `data/` jest ignorowany). Zbudowana baza ma 260 444 160 bajtów
+(około 248,4 MiB) i zawiera 90 607 kafelków. Do odtworzenia potrzebny jest
+kompletny lokalny wyciąg XML OSM oraz Pillow:
+
+```sh
+python3 -m pip install -r requirements-map.txt
+python3 -m trinitite.offline_tiles \
+  --extract data/osm/tmp4ea66br1.osm.gz \
+  --output data/osm/warsaw.mbtiles \
+  --min-zoom 8 --max-zoom 17
+```
+
+Użyty wyciąg `data/osm/tmp4ea66br1.osm.gz` ma 259 083 069 bajtów i bbox
+`20.653–21.408 E, 52.041–52.451 N`; w razie użycia innego kompletnego wyciągu
+podaj jego ścieżkę w `--extract`.
+MBTiles jest pochodną danych OpenStreetMap na licencji ODbL 1.0; atrybucja
+„© OpenStreetMap contributors” jest stale widoczna na mapie.
+
+Do szybkiego testowania zmian można zbudować mniejszy wycinek centrum Warszawy
+(obejmuje trasę Wioślarska 8 → Plac Defilad 1), bez nadpisywania pełnej mapy:
+
+```sh
+.venv/bin/python -m trinitite.offline_tiles \
+  --crop-from data/osm/warsaw.mbtiles \
+  --output data/osm/warsaw-test.mbtiles \
+  --bbox 20.99,52.21,21.05,52.25
+.venv/bin/python -m trinitite.ui_server \
+  --port 8002 --map-tiles data/osm/warsaw-test.mbtiles
+```
+
+`--bbox` przyjmuje kolejno długość zachodnią, szerokość południową, długość
+wschodnią i szerokość północną. `--crop-from` kopiuje istniejące kafelki bez
+ponownego czytania źródła OSM; dla pełnej bazy Warszawy wycinek zawiera około
+800 kafelków zamiast 90 607. Ponowne renderowanie kafelków ze źródła OSM nadal
+wymaga przetworzenia całego wyciągu.
+
 Konwersja dużego pliku używa
 strumieniowego parsera i dyskowego indeksu SQLite, więc nie buduje całego grafu
 w pamięci RAM:

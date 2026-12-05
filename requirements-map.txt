@@ -1,2 +1,3 @@
-# Needed only to download the OSM extract; parsing and routing use Python's stdlib.
+# Needed to download OSM extracts and render local offline map tiles.
+Pillow>=11.0
 requests>=2.31

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -67,10 +68,22 @@ class UIServerTests(unittest.TestCase):
         )
         self.model = FakeModel()
         self.router = FakeRouter()
+        self.map_tiles = self.root / "warsaw.mbtiles"
+        with sqlite3.connect(self.map_tiles) as connection:
+            connection.execute(
+                "CREATE TABLE tiles "
+                "(zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, "
+                "tile_data BLOB)"
+            )
+            connection.execute(
+                "INSERT INTO tiles VALUES (12, 2233, 1370, ?)",
+                (b"test-webp",),
+            )
         self.server = make_server(
             data_directory=self.data_directory,
             model=self.model,
             router=self.router,
+            map_tiles=self.map_tiles,
             port=0,
         )
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -191,6 +204,20 @@ class UIServerTests(unittest.TestCase):
         payload = json.loads(gzip.decompress(compressed))
         self.assertEqual(payload["attribution"], "© OpenStreetMap contributors")
 
+    def test_local_tile_endpoint_serves_webp_without_external_sources(self):
+        with urlopen(self.base_url + "/tiles/12/2233/2725.webp") as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.headers["Content-Type"], "image/webp")
+            self.assertEqual(response.headers["Cache-Control"], "public, max-age=86400")
+            self.assertEqual(response.read(), b"test-webp")
+
+    def test_local_tile_endpoint_rejects_invalid_coordinates(self):
+        request = Request(self.base_url + "/tiles/12/4096/0.webp")
+        with self.assertRaises(HTTPError) as raised:
+            urlopen(request)
+        self.assertEqual(raised.exception.code, 400)
+        raised.exception.close()
+
     def test_empty_chat_message_is_rejected(self):
         request = Request(
             self.base_url + "/api/chat",
@@ -210,10 +237,21 @@ class UIServerTests(unittest.TestCase):
             self.assertEqual(response.status, 200)
             self.assertIn(b"Trinitite", response.read())
         with urlopen(self.base_url + "/app.js") as response:
+            app_script = response.read()
             self.assertEqual(response.status, 200)
-            self.assertIn(b"/api/chat", response.read())
+            self.assertIn(b"/api/chat", app_script)
+            self.assertIn(b"/tiles/{z}/{x}/{y}.webp", app_script)
+            self.assertNotIn(b"tile.openstreetmap.org", app_script)
         with urlopen(self.base_url + "/styles.css") as response:
             self.assertEqual(response.status, 200)
+        for asset_path in (
+            "/vendor/leaflet/leaflet.css",
+            "/vendor/leaflet/leaflet.js",
+            "/vendor/leaflet/LICENSE",
+        ):
+            with urlopen(self.base_url + asset_path) as response:
+                self.assertEqual(response.status, 200, asset_path)
+                self.assertGreater(int(response.headers["Content-Length"]), 0)
 
         status, health = self._json_request("/api/health")
         self.assertEqual(status, 200)
