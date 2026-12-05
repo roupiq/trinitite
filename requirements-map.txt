@@ -1,0 +1,2 @@
+# Needed only to download the OSM extract; parsing and routing use Python's stdlib.
+requests>=2.31

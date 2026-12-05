@@ -34,8 +34,8 @@ służb ratunkowych ani profesjonalnej porady.
   oraz wyszukiwanie odpowiednie dla wybranego modelu (np. RAG).
 - Utrzymywać listę źródeł w `config/govpl_sources.txt`; sprawdzać aktualność,
   pochodzenie i licencję materiałów.
-- Zapewnić cytowanie pliku/sekcji; przy braku źródeł oznaczyć odpowiedź ogólną
-  modelu jako niezweryfikowaną w lokalnych plikach i nie tworzyć cytowań.
+- Zapewnić, że odpowiedź wskazuje plik/sekcję, a brak źródła jest zgłaszany
+  zamiast uzupełniania zmyśloną informacją.
 
 ### Osoba 3 — raporty, synchronizacja i testy/demo
 
@@ -54,12 +54,14 @@ służb ratunkowych ani profesjonalnej porady.
 3. Następnie podłączyć wyszukiwanie, cytowania i zapis raportu.
 4. Na końcu wykonać test bez Internetu i przećwiczyć prezentację.
 
-Nie rozszerzać MVP o mapy, nasłuchiwanie radia, głos ani aplikację mobilną,
-zanim nie przejdą testy ACP i pracy offline.
+Planowanie tras działa wyłącznie na lokalnym grafie dróg Warszawy z OSM.
+Zgłoszone zamknięcia są lokalne, wygasają po dwóch godzinach i nie są
+potwierdzeniem bieżącej sytuacji drogowej.
 
 ## Pierwsze uruchomienie (Linux/WSL)
 
-Po sklonowaniu repozytorium zainstaluj zależności systemowe, w tym Ollama:
+Po sklonowaniu repozytorium zainstaluj zależności systemowe, w tym Ollama,
+pobierz model i uruchom interfejs:
 
 ```sh
 make install-deps
@@ -74,29 +76,23 @@ poprosić o hasło sudo. Jeśli Ollama jest już dostępna w `PATH`, jej instala
 nie jest powtarzana. Komenda obsługuje Debian, Ubuntu i WSL z Ubuntu/Debian;
 inne dystrybucje wymagają ręcznej instalacji tych zależności.
 
-`make setup` tworzy lokalne środowisko `.venv` i instaluje projekt. `make model`
-pobiera do lokalnego magazynu Ollama model `llama3.2:1b` (około 1,3 GB); ponowne
-uruchomienie nie pobiera ponownie już zainstalowanego modelu. Ollama musi być
-wcześniej zainstalowana i dostępna w `PATH`. Jeśli jej serwer nie uruchamia się
-automatycznie, uruchom `ollama serve` w osobnym terminalu. Inny model można
-wskazać przez `make model MODEL=llama3.2:3b` albo
-`TRINITITE_MODEL=llama3.2:3b bash scripts/download-model.sh`.
-
-Można też wykonać kroki bez `make`:
+`make setup` tworzy lokalne środowisko `.venv`, `make model` pobiera model
+`llama3.2:1b` (około 1,3 GB), `make build` buduje wheel w `dist/`, a
+`make test` uruchamia testy. Ponowne pobranie z `make model` nie pobiera
+ponownie modelu już zainstalowanego w Ollama. Jeśli jej serwer nie uruchamia
+się automatycznie, uruchom `ollama serve` w osobnym terminalu. Inny model
+można wskazać przez `make model MODEL=llama3.2:3b` lub zmienną
+`TRINITITE_MODEL`. Można też wykonać kroki bez `make`:
 
 ```sh
 bash scripts/setup.sh
 bash scripts/download-model.sh
 ```
 
-`make build` buduje wheel w `dist/`, a `make test` uruchamia testy.
-W razie potrzeby można wybrać interpreter przy setupie, np.
-`PYTHON=python3.11 make setup`.
-
 W WSL uruchamiaj polecenia z katalogu repozytorium wewnątrz dystrybucji Linux
-i używaj Ollama dostępnej w tej samej dystrybucji. Jeśli Ollama działa po stronie
-Windows, jej serwer musi być osiągalny z WSL pod adresem skonfigurowanym dla
-aplikacji.
+i używaj Ollama dostępnej w tej samej dystrybucji. Jeśli Ollama działa po
+stronie Windows, jej serwer musi być osiągalny z WSL pod adresem skonfigurowanym
+dla aplikacji.
 
 ### Lokalny interfejs WWW (prototyp)
 
@@ -111,12 +107,32 @@ wyszukiwanie w `data/govpl/`; można wskazać inny katalog przez
 `TRINITITE_DATA_DIR` lub opcję `--data-dir`. Serwer nasłuchuje wyłącznie na
 loopback, a interfejs i API nie wymagają Internetu.
 
-UI wywołuje lokalny model Ollama po wyszukaniu fragmentów w plikach `.txt`,
-`.md`, `.html` i `.htm`; panel źródeł pokazuje dopasowane fragmenty. Jeśli
-wyszukiwanie nic nie znajdzie, model odpowiada z wiedzy ogólnej i oznacza
-odpowiedź jako niezweryfikowaną w lokalnych plikach. API (`POST /api/chat`,
-`GET /api/articles?query=...` i `GET /api/health`) raportuje stan Ollama i
-modelu. Mapa w UI pozostaje ilustracją, nie mapą OSM.
+Interfejs używa lokalnego Ollama i pobranego modelu. Model najpierw
+przeszukuje lokalne pliki `.txt`, `.md`, `.html` i `.htm`, a odpowiedzi oparte
+na znalezionych fragmentach cytuje w panelu źródeł. Gdy baza nie ma pasujących
+danych, model może odpowiedzieć z wiedzy ogólnej i jawnie zaznacza brak
+lokalnych cytowań. Gdy Ollama lub model jest niedostępny, czat pokazuje jawny
+błąd zamiast udawać odpowiedź modelu; lokalne wyszukiwanie plików nadal działa.
+Mapa i planowanie tras działają offline po pobraniu grafu OSM. Konwersja dużego
+pliku używa strumieniowego parsera i dyskowego indeksu SQLite, więc nie buduje
+całego grafu w pamięci RAM:
+
+```sh
+python3 -m pip install -r requirements-map.txt
+python3 -m trinitite.osm_map
+```
+
+W panelu mapy wpisz początek i cel jako nazwę miejsca/ulicy z mapy albo
+współrzędne `szerokość, długość` (np. `52.2297, 21.0122`). W polu utrudnień
+można podać nazwy lub oznaczenia dróg, np. `S8, A2`. Agent udostępnia modelowi
+narzędzia `search_map`, `plan_route`, `report_road_closure`,
+`clear_road_closure` i `list_road_closures`; narzędzie trasowania używa tych
+samych danych co formularz.
+Zamknięcia są zgłoszeniami użytkownika, automatycznie wygasają po 2 godzinach,
+a czasy trasy są przybliżone — bez informacji o ruchu na żywo. Dane mapy
+pochodzą z OpenStreetMap i są udostępniane na licencji ODbL; atrybucja jest
+widoczna w panelu mapy. API (`POST /api/chat`, `POST /api/route`,
+`GET /api/map`, `GET /api/articles?query=...` i `GET /api/health`) jest lokalne.
 
 Jeśli Ollama nie uruchamia się automatycznie jako usługa, uruchom ją osobno
 poleceniem `ollama serve`. JetBrains uruchamia agenta automatycznie po dodaniu

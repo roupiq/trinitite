@@ -14,7 +14,7 @@
           <span class="brand-mark" aria-hidden="true">T</span>
           <span>trinitite<span class="brand-period">.</span></span>
         </a>
-        <div class="demo-badge"><span></span><span id="model-status">CHECKING LOCAL MODEL</span></div>
+        <div class="demo-badge" id="model-badge"><span></span> CONNECTING LOCAL MODEL</div>
         <div class="system-state"><span class="state-dot"></span> Local backend</div>
         <button class="icon-button" aria-label="Open settings" title="Settings">⚙</button>
       </header>
@@ -36,7 +36,7 @@
                 <span class="panel-icon assistant-icon" aria-hidden="true">✳</span>
                 <div>
                   <h2 id="chat-title">Assistant</h2>
-                  <span class="subheading"><span class="tiny-dot"></span><span id="assistant-status">Checking model</span></span>
+                  <span class="subheading" id="model-caption"><span class="tiny-dot"></span> Checking local model</span>
                 </div>
               </div>
               <button class="subtle-button" id="new-chat">＋ New chat</button>
@@ -44,8 +44,8 @@
             <div class="conversation" id="conversation" aria-live="polite">
               <div class="empty-conversation">
                 <span>✳</span>
-                <strong>Search your local knowledge</strong>
-                <p>Ask a question to find matching passages in files stored on this device.</p>
+                <strong>Ask the local assistant</strong>
+                <p>Your question is answered from matching passages in files stored on this device.</p>
               </div>
             </div>
             <div class="quick-prompts">
@@ -67,63 +67,42 @@
               <div class="panel-title">
                 <span class="panel-icon map-icon" aria-hidden="true">⌖</span>
                 <div>
-                  <h2 id="map-title">Incident map</h2>
-                  <span class="subheading">Local view <span class="separator">·</span> illustrative preview</span>
+                  <h2 id="map-title">Warsaw road map</h2>
+                  <span class="subheading" id="map-status">Offline OpenStreetMap network</span>
                 </div>
               </div>
               <button class="icon-button map-expand" title="Expand map" aria-label="Expand map">⛶</button>
             </div>
             <div class="map-canvas">
-              <div class="map-grid" aria-hidden="true"></div>
-              <svg class="map-art" viewBox="0 0 640 440" role="img" aria-label="Illustrative street map with an incident marker and community centre">
-                <path class="green-area" d="M0 16h187l12 69-37 43-82-11-80 29zM411 0h229v113l-61 8-47-39-85 20-47-42zM437 337l71-35 132 28v110H421z"/>
-                <path class="water" d="M0 301c92-39 140 35 218 12s110-38 175-12 143 44 247-3v60c-87 55-168-5-246-5s-116 41-198 26S65 350 0 381z"/>
-                <g class="minor-roads">
-                  <path d="M-30 98 670 194"/><path d="M-15 225 660 118"/><path d="M67-20 174 469"/>
-                  <path d="M278-10 325 465"/><path d="M507-30 401 465"/><path d="M-12 366 660 254"/>
-                  <path d="M99 24 575 411"/><path d="M572 12 70 415"/><path d="M23 154 617 360"/>
-                  <path d="M222 13 582 271"/><path d="M17 271 435 20"/>
-                </g>
-                <g class="major-roads">
-                  <path d="M-24 173 667 286"/><path d="M362-20 282 463"/>
-                  <path d="M-22 398 658 59"/>
-                </g>
-                <g class="road-centres">
-                  <path d="M-24 173 667 286"/><path d="M362-20 282 463"/>
-                  <path d="M-22 398 658 59"/>
-                </g>
-                <g class="place-labels">
-                  <text x="84" y="77">PARK MŁYNÓW</text>
-                  <text x="444" y="65">ZIELONE WZGÓRZE</text>
-                  <text x="418" y="326">RIVER DISTRICT</text>
-                  <text x="180" y="256">CENTRUM</text>
-                  <text x="460" y="215">SŁONECZNA</text>
-                </g>
-                <g class="facility-marker" transform="translate(405 196)">
-                  <circle class="facility-halo" r="15"/>
-                  <circle class="facility-core" r="5"/>
-                  <text x="16" y="4">Community centre</text>
-                </g>
-                <g class="incident-marker" transform="translate(329 170)" tabindex="0" role="button" aria-label="Incident: power outage">
-                  <circle class="pulse" r="23"/>
-                  <circle class="incident-pin" r="14"/>
-                  <path d="M1-7-5 1h5l-2 7 8-10H1z" fill="white"/>
-                </g>
+              <svg class="map-art" id="map-art" viewBox="0 0 640 440" role="img" aria-label="Offline OpenStreetMap road network for Warsaw">
+                <g id="osm-road-layer"></g>
+                <polyline id="route-line" points=""></polyline>
+                <circle id="route-origin-marker" r="7"></circle>
+                <circle id="route-destination-marker" r="7"></circle>
               </svg>
               <div class="map-zoom-controls"><button aria-label="Zoom in">+</button><button aria-label="Zoom out">−</button></div>
-              <button class="locate-button" aria-label="Center map">◎</button>
-              <div class="map-legend"><span><i class="legend-incident"></i> Incident</span><span><i class="legend-facility"></i> Facility</span></div>
-              <div class="map-scale">Illustrative streets · OSM layer not loaded</div>
-              <div class="map-attribution">OSM attribution appears with real map data</div>
+              <div class="map-legend"><span><i class="legend-road"></i> Road network</span><span><i class="legend-route"></i> Planned route</span></div>
+              <div class="map-scale" id="map-scale">Loading local Warsaw map…</div>
+              <div class="map-attribution" id="map-attribution">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> · ODbL</div>
             </div>
-            <div class="incident-summary">
-              <div class="incident-status"><span></span> SAMPLE INCIDENT</div>
-              <div class="incident-row">
-                <div><strong>Power outage</strong><span>Near Community Centre</span></div>
-                <span class="incident-time">14:28</span>
+            <form class="route-form" id="route-form">
+              <div class="route-form-grid">
+                <label>Start
+                  <input id="route-origin" type="text" placeholder="OSM place or lat, lon" required>
+                </label>
+                <label>Destination
+                  <input id="route-destination" type="text" placeholder="OSM place or lat, lon" required>
+                </label>
               </div>
-              <button class="text-button" id="focus-incident">View sample marker <span>→</span></button>
-            </div>
+              <label>Roads to avoid
+                <input id="route-avoid-roads" type="text" placeholder="Optional, e.g. S8, A2">
+              </label>
+              <div class="route-form-footer">
+                <span>Offline routing · closures are user-reported, not live traffic</span>
+                <button class="subtle-button" type="submit">Plan route</button>
+              </div>
+              <div id="route-details" class="route-details" hidden></div>
+            </form>
           </section>
 
           <aside class="panel sources-panel" aria-labelledby="sources-title">
