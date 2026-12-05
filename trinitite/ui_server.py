@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -10,13 +11,16 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from trinitite.agent import CrisisAgent
 from trinitite.knowledge import LocalKnowledgeBase, SearchResult
+from trinitite.local_model import LocalModelError, OllamaClient
+from trinitite.routing import RoutePlanningError, WarsawRouter
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_UI_DIRECTORY = ROOT / "ui"
+DEFAULT_OSM_MAP = ROOT / "data" / "osm" / "warsaw_drive.json.gz"
 MAX_REQUEST_BYTES = 16_384
 MAX_QUERY_LENGTH = 500
-
 
 def _serialize_result(result: SearchResult, knowledge: LocalKnowledgeBase) -> dict[str, str]:
     source_path = Path(result.source).resolve()
@@ -42,6 +46,8 @@ def make_server(
     data_directory: Path,
     ui_directory: Path = DEFAULT_UI_DIRECTORY,
     port: int = 8000,
+    model: OllamaClient | None = None,
+    router: WarsawRouter | None = None,
 ) -> ThreadingHTTPServer:
     """Create a loopback-only server for the UI and local search API."""
     data_directory = data_directory.resolve()
@@ -50,6 +56,9 @@ def make_server(
         raise FileNotFoundError(f"UI directory does not exist: {ui_directory}")
 
     knowledge = LocalKnowledgeBase(data_directory)
+    model = model or OllamaClient()
+    router = router or WarsawRouter(DEFAULT_OSM_MAP)
+    agent = CrisisAgent(knowledge, model=model, router=router)
 
     class RequestHandler(SimpleHTTPRequestHandler):
         def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -92,15 +101,27 @@ def make_server(
                 return
             parsed = urlsplit(self.path)
             if parsed.path == "/api/health":
+                model_connected = model.is_available()
                 self._send_json(
                     200,
                     {
                         "status": "ok",
-                        "mode": "local-search",
-                        "llm_connected": False,
+                        "mode": "local-llm" if model_connected else "local-search",
+                        "llm_connected": model_connected,
+                        "model": model.model,
+                        "route_planner_ready": router.available,
                         "offline": True,
                     },
                 )
+                return
+            if parsed.path == "/api/map":
+                if not router.available:
+                    self._send_json(
+                        503,
+                        {"error": "Warsaw's offline OSM map has not been downloaded."},
+                    )
+                    return
+                self._send_json(200, router.map_snapshot())
                 return
             if parsed.path == "/api/articles":
                 query = parse_qs(parsed.query).get("query", [""])[0]
@@ -120,9 +141,11 @@ def make_server(
             if not self._has_loopback_host():
                 self._send_json(403, {"error": "Only loopback hostnames are allowed."})
                 return
-            if urlsplit(self.path).path != "/api/chat":
+            endpoint = urlsplit(self.path).path
+            if endpoint not in {"/api/chat", "/api/route"}:
                 self._send_json(404, {"error": "API endpoint not found."})
                 return
+            route_endpoint = endpoint == "/api/route"
             content_length = self.headers.get("Content-Length")
             if content_length is None:
                 self._send_json(411, {"error": "Content-Length is required."})
@@ -140,6 +163,39 @@ def make_server(
             except (json.JSONDecodeError, UnicodeDecodeError):
                 self._send_json(400, {"error": "Request body must be valid JSON."})
                 return
+            if route_endpoint:
+                if not isinstance(payload, dict):
+                    self._send_json(400, {"error": "Request body must be an object."})
+                    return
+                origin = payload.get("origin")
+                destination = payload.get("destination")
+                avoid_roads = payload.get("avoid_roads", [])
+                if (
+                    not isinstance(origin, str)
+                    or not isinstance(destination, str)
+                    or not isinstance(avoid_roads, list)
+                    or any(not isinstance(road, str) for road in avoid_roads)
+                ):
+                    self._send_json(
+                        400,
+                        {
+                            "error": (
+                                "Route requests need text 'origin', 'destination', "
+                                "and a list of text 'avoid_roads'."
+                            )
+                        },
+                    )
+                    return
+                try:
+                    route = router.plan_route(
+                        origin, destination, avoid_roads=avoid_roads
+                    )
+                except RoutePlanningError as error:
+                    status = 503 if not router.available else 400
+                    self._send_json(status, {"error": str(error)})
+                    return
+                self._send_json(200, {"mode": "route", "route": route})
+                return
             if not isinstance(payload, dict) or not isinstance(payload.get("message"), str):
                 self._send_json(400, {"error": "A text 'message' field is required."})
                 return
@@ -152,16 +208,60 @@ def make_server(
             except ValueError as error:
                 self._send_json(400, {"error": str(error)})
                 return
+            if not model.is_available():
+                self._send_json(
+                    200,
+                    {
+                        "mode": "local-search",
+                        "answer": (
+                            f"Found {len(results)} matching passages in local files."
+                            if results
+                            else "No matching passages were found in local files."
+                        ),
+                        "articles": results,
+                        "routes": [],
+                    },
+                )
+                return
+
+            routes: list[dict[str, Any]] = []
+
+            async def authorize_report(call_id: str, report: str) -> bool:
+                return False
+
+            async def on_tool_update(
+                call_id: str,
+                name: str,
+                arguments: dict[str, Any],
+                result: str | None,
+                status: str,
+            ) -> None:
+                if name == "plan_route" and status == "completed" and result:
+                    route = json.loads(result)
+                    if isinstance(route, dict):
+                        routes.append(route)
+
+            try:
+                answer = asyncio.run(
+                    agent.answer(
+                        query,
+                        authorize_report=authorize_report,
+                        on_tool_update=on_tool_update,
+                    )
+                )
+            except LocalModelError as error:
+                self._send_json(
+                    502,
+                    {"error": str(error), "articles": results, "routes": routes},
+                )
+                return
             self._send_json(
                 200,
                 {
-                    "mode": "local-search",
-                    "answer": (
-                        f"Found {len(results)} matching passages in local files."
-                        if results
-                        else "No matching passages were found in local files."
-                    ),
+                    "mode": "local-llm",
+                    "answer": answer,
                     "articles": results,
+                    "routes": routes,
                 },
             )
 

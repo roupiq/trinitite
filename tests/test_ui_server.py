@@ -11,6 +11,45 @@ from urllib.request import Request, urlopen
 from trinitite.ui_server import make_server
 
 
+class FakeModel:
+    model = "qwen2.5-0.5b-instruct"
+
+    def __init__(self):
+        self.available = False
+        self.messages = []
+
+    def is_available(self):
+        return self.available
+
+    def chat(self, messages, tools=None):
+        self.messages.append(messages)
+        return {"content": "Keep clear of damaged power lines. [S1]"}
+
+
+class FakeRouter:
+    available = True
+
+    def map_snapshot(self):
+        return {
+            "attribution": "© OpenStreetMap contributors",
+            "bbox": {"south": 52.0, "west": 21.0, "north": 52.1, "east": 21.1},
+            "roads": [],
+        }
+
+    def plan_route(self, origin, destination, *, avoid_roads=None):
+        return {
+            "origin": origin,
+            "destination": destination,
+            "distance_km": 1.2,
+            "estimated_minutes": 4,
+            "estimate_note": "No live traffic.",
+            "avoided_roads": avoid_roads or [],
+            "steps": [{"road": "Test Street", "distance_km": 1.2}],
+            "coordinates": [[52.0, 21.0], [52.01, 21.01]],
+            "attribution": "© OpenStreetMap contributors",
+        }
+
+
 class UIServerTests(unittest.TestCase):
     def setUp(self):
         self.temporary_directory = tempfile.TemporaryDirectory()
@@ -21,7 +60,14 @@ class UIServerTests(unittest.TestCase):
             "During a blackout, use a torch and keep clear of damaged power lines.",
             encoding="utf-8",
         )
-        self.server = make_server(data_directory=self.data_directory, port=0)
+        self.model = FakeModel()
+        self.router = FakeRouter()
+        self.server = make_server(
+            data_directory=self.data_directory,
+            model=self.model,
+            router=self.router,
+            port=0,
+        )
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.base_url = f"http://127.0.0.1:{self.server.server_port}"
@@ -49,11 +95,63 @@ class UIServerTests(unittest.TestCase):
         self.assertEqual(response["articles"][0]["id"], "blackout.txt")
         self.assertIn("damaged power lines", response["articles"][0]["text"])
 
+    def test_chat_uses_local_model_with_retrieved_passages(self):
+        self.model.available = True
+
+        status, response = self._json_request(
+            "/api/chat", method="POST", payload={"message": "blackout torch"}
+        )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(response["mode"], "local-llm")
+        self.assertIn("[S1]", response["answer"])
+        self.assertIn(
+            "damaged power lines",
+            self.model.messages[0][0]["content"],
+        )
+        self.assertIn('"citation": "[S1]"', self.model.messages[0][0]["content"])
+        self.assertIn("/blackout.txt", self.model.messages[0][0]["content"])
+
+    def test_chat_answers_without_local_sources_and_discloses_the_fallback(self):
+        self.model.available = True
+
+        status, response = self._json_request(
+            "/api/chat", method="POST", payload={"message": "aliens"}
+        )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(response["mode"], "local-llm")
+        self.assertIn("Keep clear", response["answer"])
+        self.assertNotIn("[S1]", response["answer"])
+        self.assertIn("nie ma lokalnych cytowań", response["answer"])
+        self.assertTrue(self.model.messages)
+
     def test_article_search_uses_local_knowledge_files(self):
         status, response = self._json_request("/api/articles?query=blackout")
 
         self.assertEqual(status, 200)
         self.assertEqual(response["articles"][0]["source"], "blackout.txt")
+
+    def test_route_api_returns_route_from_local_router(self):
+        status, response = self._json_request(
+            "/api/route",
+            method="POST",
+            payload={
+                "origin": "52.0, 21.0",
+                "destination": "52.01, 21.01",
+                "avoid_roads": ["S8"],
+            },
+        )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(response["route"]["avoided_roads"], ["S8"])
+        self.assertEqual(response["route"]["steps"][0]["road"], "Test Street")
+
+    def test_map_endpoint_returns_osm_attribution_and_roads(self):
+        status, response = self._json_request("/api/map")
+
+        self.assertEqual(status, 200)
+        self.assertEqual(response["attribution"], "© OpenStreetMap contributors")
 
     def test_empty_chat_message_is_rejected(self):
         request = Request(

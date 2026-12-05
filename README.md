@@ -54,8 +54,9 @@ służb ratunkowych ani profesjonalnej porady.
 3. Następnie podłączyć wyszukiwanie, cytowania i zapis raportu.
 4. Na końcu wykonać test bez Internetu i przećwiczyć prezentację.
 
-Nie rozszerzać MVP o mapy, nasłuchiwanie radia, głos ani aplikację mobilną,
-zanim nie przejdą testy ACP i pracy offline.
+Planowanie tras działa wyłącznie na lokalnym grafie dróg Warszawy z OSM.
+Zgłoszone zamknięcia są lokalne, wygasają po dwóch godzinach i nie są
+potwierdzeniem bieżącej sytuacji drogowej.
 
 ## Uruchomienie szkieletu
 
@@ -65,7 +66,11 @@ Zależność ACP instalowana jest jednorazowo w środowisku projektu:
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install -e .
-ollama pull llama3.2:latest
+mkdir -p data/models
+curl -fL \
+  'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf?download=true' \
+  -o data/models/qwen2.5-0.5b-instruct-q4_k_m.gguf
+ollama create qwen2.5-0.5b-instruct -f Modelfile
 ```
 
 ### Lokalny interfejs WWW (prototyp)
@@ -81,12 +86,32 @@ wyszukiwanie w `data/govpl/`; można wskazać inny katalog przez
 `TRINITITE_DATA_DIR` lub opcję `--data-dir`. Serwer nasłuchuje wyłącznie na
 loopback, a interfejs i API nie wymagają Internetu.
 
-To połączenie jest działającym szkieletem, nie integracją z LLM: czat zwraca
-pasujące fragmenty lokalnych plików `.txt`, `.md`, `.html` i `.htm`, a panel
-źródeł pozwala je przeglądać. Mapa w UI pozostaje ilustracją, nie mapą OSM.
-API (`POST /api/chat`, `GET /api/articles?query=...` i `GET /api/health`)
-może później zostać podłączone do agenta; endpoint stanu zgłasza jawnie, że LLM
-nie jest podłączony.
+Interfejs używa lokalnego Ollama i pobranego modelu GGUF. Model najpierw
+przeszukuje lokalne pliki `.txt`, `.md`, `.html` i `.htm`, a odpowiedzi oparte
+na znalezionych fragmentach cytuje w panelu źródeł. Gdy baza nie ma pasujących
+danych, model może odpowiedzieć z wiedzy ogólnej i jawnie zaznacza brak
+lokalnych cytowań. Utwórz model z `Modelfile` po pobraniu pliku GGUF. Gdy
+Ollama/model jest niedostępny, czat jawnie wraca do trybu wyszukiwania. Mapa i planowanie tras
+działają offline po pobraniu grafu OSM. Konwersja dużego pliku używa
+strumieniowego parsera i dyskowego indeksu SQLite, więc nie buduje całego grafu
+w pamięci RAM:
+
+```sh
+python3 -m pip install -r requirements-map.txt
+python3 -m trinitite.osm_map
+```
+
+W panelu mapy wpisz początek i cel jako nazwę miejsca/ulicy z mapy albo
+współrzędne `szerokość, długość` (np. `52.2297, 21.0122`). W polu utrudnień
+można podać nazwy lub oznaczenia dróg, np. `S8, A2`. Agent udostępnia modelowi
+narzędzia `search_map`, `plan_route`, `report_road_closure`,
+`clear_road_closure` i `list_road_closures`; narzędzie trasowania używa tych
+samych danych co formularz.
+Zamknięcia są zgłoszeniami użytkownika, automatycznie wygasają po 2 godzinach,
+a czasy trasy są przybliżone — bez informacji o ruchu na żywo. Dane mapy
+pochodzą z OpenStreetMap i są udostępniane na licencji ODbL; atrybucja jest
+widoczna w panelu mapy. API (`POST /api/chat`, `POST /api/route`,
+`GET /api/map`, `GET /api/articles?query=...` i `GET /api/health`) jest lokalne.
 
 Jeśli Ollama nie uruchamia się automatycznie jako usługa, uruchom ją osobno
 poleceniem `ollama serve`. JetBrains uruchamia agenta automatycznie po dodaniu
@@ -113,7 +138,7 @@ Pozostałe polecenia lokalne:
 .venv/bin/python -m unittest discover -s tests
 ```
 
-Konfiguracja modelu: `TRINITITE_MODEL` (domyślnie `llama3.2:latest`) oraz
+Konfiguracja modelu: `TRINITITE_MODEL` (domyślnie `qwen2.5-0.5b-instruct`) oraz
 `TRINITITE_OLLAMA_URL` (domyślnie `http://127.0.0.1:11434`). Adres musi wskazywać
 na loopback; adapter odrzuca zdalne adresy i przekierowania poza urządzenie.
 Ścieżka danych konfigurowana jest przez `TRINITITE_DATA_DIR`.
