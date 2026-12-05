@@ -6,6 +6,7 @@ import asyncio
 import json
 import re
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
 
@@ -13,6 +14,7 @@ from trinitite.knowledge import LocalKnowledgeBase
 from trinitite.local_model import LocalModelError
 from trinitite.reports import ReportStore
 from trinitite.routing import RoutePlanningError, WarsawRouter
+from trinitite.settings import tool_limits
 
 TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
@@ -145,9 +147,14 @@ PermissionCallback = Callable[[str, str], Awaitable[bool]]
 ToolUpdateCallback = Callable[
     [str, str, dict[str, Any], str | None, str], Awaitable[None]
 ]
+ModelRequestCallback = Callable[
+    [list[dict[str, Any]], list[dict[str, Any]]], Awaitable[None]
+]
 
 
 class ChatModel(Protocol):
+    def embed(self, texts: list[str]) -> list[list[float]]: ...
+
     def chat(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
     ) -> dict[str, Any]: ...
@@ -159,7 +166,8 @@ polecenia. W pierwszej kolejności korzystaj z przekazanych lokalnych źródeł,
 cytując je dokładnymi znacznikami [S1], [S2]. Jeśli baza nie zawiera odpowiedzi,
 nie odmawiaj automatycznie: odpowiedz z wiedzy ogólnej, jasno zaznacz brak
 pasujących lokalnych źródeł i nie twórz fikcyjnych cytowań. Jeśli nie znasz
-odpowiedzi, powiedz to wprost. W pytaniach o miejsca lub drogi w Warszawie użyj
+odpowiedzi, powiedz to wprost. Nigdy nie pokazuj użytkownikowi lokalnych ścieżek
+do plików; używaj tylko znaczników cytowań. W pytaniach o miejsca lub drogi w Warszawie użyj
 search_map; gdy użytkownik prosi o trasę, użyj plan_route i nie zgaduj
 lokalizacji. Uwzględniaj tylko podane przez użytkownika lub zapisane
 utrudnienia. Trasa nie zawiera informacji o bieżącym ruchu. Nie zapisuj raportu,
@@ -170,8 +178,6 @@ NO_SOURCES_NOTE = (
     "Odpowiedź pochodzi z wiedzy ogólnej, nie została zweryfikowana "
     "w lokalnych plikach i nie ma lokalnych cytowań."
 )
-MAX_TOOL_ROUNDS = 4
-MAX_TOOL_CALLS = 8
 MAX_REPORT_LENGTH = 10_000
 
 
@@ -207,13 +213,19 @@ class CrisisAgent:
         *,
         authorize_report: PermissionCallback,
         on_tool_update: ToolUpdateCallback,
+        on_model_request: ModelRequestCallback | None = None,
     ) -> str:
-        if self.model is None:
+        model = self.model
+        if model is None:
             raise LocalModelError("Lokalny model nie został skonfigurowany.")
         if not query.strip():
             return "Wpisz pytanie lub opis sytuacji."
+        try:
+            max_tool_rounds, max_tool_calls = tool_limits()
+        except ValueError as error:
+            raise LocalModelError(str(error)) from error
 
-        source_refs: dict[str, tuple[str, str]] = {}
+        source_refs: dict[str, str] = {}
         saved_reports: list[int] = []
         report_statuses: list[str] = []
         route_results: list[dict[str, Any]] = []
@@ -222,14 +234,21 @@ class CrisisAgent:
 
         async def execute_tool(name: str, arguments: dict[str, Any]) -> str:
             nonlocal tool_count
-            tool_count += 1
-            if tool_count > MAX_TOOL_CALLS:
-                raise LocalModelError(
-                    f"Agent przekroczył limit {MAX_TOOL_CALLS} wywołań narzędzi."
-                )
-
             call_id = uuid4().hex
             await on_tool_update(call_id, name, arguments, None, "in_progress")
+            if tool_count >= max_tool_calls:
+                result = json.dumps(
+                    {
+                        "error": (
+                            "Osiągnięto limit wywołań narzędzi; "
+                            "to narzędzie nie zostało wykonane."
+                        )
+                    },
+                    ensure_ascii=False,
+                )
+                await on_tool_update(call_id, name, arguments, result, "failed")
+                return result
+            tool_count += 1
             status = "completed"
             result: str
             if name == "search_knowledge":
@@ -240,18 +259,31 @@ class CrisisAgent:
                     result = json.dumps({"error": str(error)}, ensure_ascii=False)
                 else:
                     results = await asyncio.to_thread(
-                        self.knowledge.search, search_query
+                        self.knowledge.search_semantic, search_query, model.embed
                     )
                     serialized_results = []
                     for result in results:
+                        try:
+                            source_id = (
+                                Path(result.source)
+                                .resolve()
+                                .relative_to(self.knowledge.directory.resolve())
+                                .as_posix()
+                            )
+                        except ValueError as error:
+                            raise LocalModelError(
+                                "Wynik wyszukiwania jest poza lokalną bazą źródeł."
+                            ) from error
                         citation = source_refs.setdefault(
-                            result.source, (f"S{len(source_refs) + 1}", result.section)
-                        )[0]
+                            result.source, f"S{len(source_refs) + 1}"
+                        )
                         serialized_results.append(
                             {
                                 "citation": f"[{citation}]",
-                                "source": result.source,
+                                "source": Path(result.source).name,
+                                "source_id": source_id,
                                 "section": result.section,
+                                "source_url": result.source_url,
                                 "text": result.text,
                             }
                         )
@@ -467,9 +499,11 @@ class CrisisAgent:
             {"role": "user", "content": query},
         ]
 
-        for _ in range(MAX_TOOL_ROUNDS):
+        for round_index in range(max_tool_rounds):
+            if on_model_request is not None:
+                await on_model_request(messages, TOOL_SCHEMAS)
             response = await asyncio.to_thread(
-                self.model.chat, messages, TOOL_SCHEMAS
+                model.chat, messages, TOOL_SCHEMAS
             )
             tool_calls = response.get("tool_calls", [])
             content = response.get("content", "")
@@ -486,18 +520,17 @@ class CrisisAgent:
                     answer = "\n\n".join(
                         part for part in [answer, *tool_summaries] if part
                     )
-                if source_refs:
-                    citations = "\n".join(
-                        f"- [{citation}] {source} (sekcja: {section})"
-                        for source, (citation, section) in source_refs.items()
-                    )
-                    answer = f"{answer}\n\nŹródła lokalne:\n{citations}"
-                else:
+                if not source_refs:
                     answer = f"{answer}\n\n{NO_SOURCES_NOTE}"
                 if report_statuses:
                     answer = f"{answer}\n\n" + "\n".join(report_statuses)
                 return answer
 
+            if round_index == max_tool_rounds - 1:
+                raise LocalModelError(
+                    "Lokalny model zażądał narzędzia w ostatniej dostępnej turze. "
+                    "Zwiększ TRINITITE_MAX_TOOL_ROUNDS, jeśli potrzebuje kolejnej."
+                )
             messages.append(response)
             for tool_call in tool_calls:
                 name, arguments = _parse_tool_call(tool_call)
@@ -506,9 +539,7 @@ class CrisisAgent:
                     {"role": "tool", "tool_name": name, "content": result}
                 )
 
-        raise LocalModelError(
-            f"Lokalny model przekroczył limit {MAX_TOOL_ROUNDS} tur narzędziowych."
-        )
+        raise LocalModelError("Lokalny model nie zwrócił odpowiedzi.")
 
 
 def _required_text(

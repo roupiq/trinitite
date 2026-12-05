@@ -6,10 +6,16 @@ import threading
 import unittest
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
+from unittest.mock import patch
 
 from trinitite.local_model import LocalModelError
 from trinitite.ui_server import make_server
+
+
+class NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        return None
 
 
 class FakeModel:
@@ -22,6 +28,20 @@ class FakeModel:
             raise self.error
         self.messages.append(messages)
         return {"content": "Keep clear of damaged power lines. [S1]"}
+
+    def embed(self, texts):
+        vectors = []
+        for text in texts:
+            folded = text.casefold()
+            if "aliens" in folded:
+                vectors.append([-1.0, 0.0])
+            elif any(term in folded for term in ("torch", "lighting")):
+                vectors.append([1.0, 0.0])
+            elif "flood" in folded or "upstairs" in folded:
+                vectors.append([0.0, 1.0])
+            else:
+                vectors.append([-1.0, 0.0])
+        return vectors
 
 
 class FakeRouter:
@@ -58,6 +78,14 @@ class UIServerTests(unittest.TestCase):
             "During a blackout, use a torch and keep clear of damaged power lines.",
             encoding="utf-8",
         )
+        (self.data_directory / "blackout.json").write_text(
+            json.dumps({"url": "https://www.gov.pl/web/rcb/blackout"}),
+            encoding="utf-8",
+        )
+        (self.data_directory / "flood.txt").write_text(
+            "Move valuables upstairs when flood water rises.",
+            encoding="utf-8",
+        )
         self.model = FakeModel()
         self.router = FakeRouter()
         self.server = make_server(
@@ -84,7 +112,9 @@ class UIServerTests(unittest.TestCase):
 
     def test_chat_returns_matching_local_article_and_discloses_search_mode(self):
         status, response = self._json_request(
-            "/api/chat", method="POST", payload={"message": "blackout torch"}
+            "/api/chat",
+            method="POST",
+            payload={"message": "How do I keep portable lighting during a power cut?"},
         )
 
         self.assertEqual(status, 200)
@@ -92,6 +122,37 @@ class UIServerTests(unittest.TestCase):
         self.assertIn("Keep clear", response["answer"])
         self.assertEqual(response["articles"][0]["id"], "blackout.txt")
         self.assertIn("damaged power lines", response["articles"][0]["text"])
+        self.assertEqual(
+            response["articles"][0]["source_url"],
+            "https://www.gov.pl/web/rcb/blackout",
+        )
+        self.assertNotIn(str(self.root), response["answer"])
+        self.assertNotIn("Źródła lokalne:", response["answer"])
+        self.assertNotIn("https://www.gov.pl/web/rcb/blackout", response["answer"])
+        self.assertIn(
+            "https://www.gov.pl/web/rcb/blackout",
+            self.model.messages[0][0]["content"],
+        )
+        process = response["process"]
+        self.assertEqual(process["question"], "How do I keep portable lighting during a power cut?")
+        model_request = next(
+            event for event in process["events"] if event["type"] == "model_request"
+        )
+        self.assertEqual(model_request["messages"], self.model.messages[0])
+        self.assertIn(
+            "search_knowledge",
+            [tool["function"]["name"] for tool in model_request["tools"]],
+        )
+        search_event = next(
+            event
+            for event in process["events"]
+            if event["type"] == "tool" and event["name"] == "search_knowledge"
+        )
+        self.assertIn(
+            "damaged power lines",
+            json.loads(search_event["result"])["results"][0]["text"],
+        )
+        self.assertNotIn(str(self.root), json.dumps(process))
 
     def test_chat_reports_local_model_errors_as_service_unavailable(self):
         self.model.error = LocalModelError("Ollama is unavailable.")
@@ -106,7 +167,9 @@ class UIServerTests(unittest.TestCase):
             urlopen(request)
 
         self.assertEqual(raised.exception.code, 503)
-        self.assertIn("Ollama is unavailable", raised.exception.read().decode("utf-8"))
+        payload = json.loads(raised.exception.read())
+        self.assertIn("Ollama is unavailable", payload["error"])
+        self.assertTrue(payload["process"]["events"])
         raised.exception.close()
 
     def test_chat_uses_local_model_with_retrieved_passages(self):
@@ -123,6 +186,37 @@ class UIServerTests(unittest.TestCase):
         )
         self.assertIn('"citation": "[S1]"', self.model.messages[0][0]["content"])
         self.assertIn("blackout.txt", self.model.messages[0][0]["content"])
+
+    def test_source_link_redirects_to_official_page_when_online(self):
+        with patch("trinitite.ui_server._source_is_online", return_value=True):
+            with self.assertRaises(HTTPError) as raised:
+                build_opener(NoRedirectHandler()).open(
+                    self.base_url + "/api/source/blackout.txt"
+                )
+
+        self.assertEqual(raised.exception.code, 302)
+        self.assertEqual(
+            raised.exception.headers["Location"],
+            "https://www.gov.pl/web/rcb/blackout",
+        )
+        raised.exception.close()
+
+    def test_source_link_opens_cached_file_when_offline(self):
+        with patch("trinitite.ui_server._source_is_online", return_value=False):
+            with urlopen(self.base_url + "/api/source/blackout.txt") as response:
+                content = response.read().decode("utf-8")
+
+        self.assertEqual(content, "During a blackout, use a torch and keep clear of damaged power lines.")
+        self.assertEqual(response.headers["Content-Type"], "text/plain; charset=utf-8")
+
+    def test_source_link_rejects_path_traversal(self):
+        request = Request(self.base_url + "/api/source/%2e%2e/README.md")
+
+        with self.assertRaises(HTTPError) as raised:
+            urlopen(request)
+
+        self.assertEqual(raised.exception.code, 400)
+        raised.exception.close()
 
     def test_chat_answers_without_local_sources_and_discloses_the_fallback(self):
         status, response = self._json_request(

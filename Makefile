@@ -1,10 +1,11 @@
 PYTHON ?= python3
 MODEL ?= llama3.2:1b
+EMBEDDING_MODEL ?= nomic-embed-text
 VENV_DIR ?= .venv
 DIST_DIR ?= dist
 VENV_PYTHON := $(VENV_DIR)/bin/python
 
-.PHONY: install-deps setup build model map test ui
+.PHONY: install-deps setup build model sync-gov map test ui
 
 install-deps:
 	bash scripts/install-dependencies.sh
@@ -17,7 +18,10 @@ build: setup
 	$(VENV_PYTHON) -m pip wheel --no-deps --wheel-dir "$(DIST_DIR)" .
 
 model:
-	bash scripts/download-model.sh "$(MODEL)"
+	bash scripts/download-model.sh "$(MODEL)" "$(EMBEDDING_MODEL)"
+
+sync-gov: setup
+	$(VENV_PYTHON) -m trinitite sync-gov
 
 map: setup
 	$(VENV_PYTHON) -m pip install -r requirements-map.txt

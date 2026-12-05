@@ -5,22 +5,49 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import os
+import mimetypes
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, quote, unquote, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from trinitite.agent import ChatModel, CrisisAgent
 from trinitite.knowledge import LocalKnowledgeBase, SearchResult
 from trinitite.local_model import LocalModelError, OllamaChatModel
 from trinitite.routing import RoutePlanningError, WarsawRouter
+from trinitite.settings import data_directory
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_UI_DIRECTORY = ROOT / "ui"
 DEFAULT_OSM_MAP = ROOT / "data" / "osm" / "warsaw_drive.json.gz"
 MAX_REQUEST_BYTES = 16_384
 MAX_QUERY_LENGTH = 500
+MAX_SOURCE_BYTES = 20 * 1024 * 1024
+
+
+class _NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(
+        self, request, response, code, message, headers, new_url
+    ):
+        return None
+
+
+def _source_is_online(source_url: str) -> bool:
+    request = Request(
+        source_url,
+        headers={"Range": "bytes=0-0", "User-Agent": "TrinititeSourceCheck/1.0"},
+    )
+    try:
+        with build_opener(_NoRedirectHandler()).open(request, timeout=2) as response:
+            response.read(1)
+            return 200 <= response.status < 500
+    except HTTPError as error:
+        return 300 <= error.code < 400
+    except (URLError, TimeoutError, OSError):
+        return False
+
 
 def _serialize_result(result: SearchResult, knowledge: LocalKnowledgeBase) -> dict[str, str]:
     source_path = Path(result.source).resolve()
@@ -28,13 +55,16 @@ def _serialize_result(result: SearchResult, knowledge: LocalKnowledgeBase) -> di
         article_id = source_path.relative_to(knowledge.directory.resolve()).as_posix()
     except ValueError as error:
         raise ValueError("Search result is outside the local knowledge directory.") from error
-    return {
+    serialized = {
         "id": article_id,
         "title": source_path.name,
         "source": source_path.name,
         "section": result.section,
         "text": result.text,
     }
+    if result.source_url:
+        serialized["source_url"] = result.source_url
+    return serialized
 
 
 def _json_bytes(payload: dict[str, Any]) -> bytes:
@@ -112,7 +142,10 @@ def make_server(
                     else {
                         "connected": True,
                         "model_available": True,
+                        "chat_model_available": True,
+                        "embedding_model_available": True,
                         "model": "injected",
+                        "embedding_model": "injected",
                         "error": None,
                     }
                 )
@@ -129,12 +162,75 @@ def make_server(
                         ),
                         "llm_connected": model_status["connected"],
                         "model_available": model_status["model_available"],
+                        "chat_model_available": model_status["chat_model_available"],
+                        "embedding_model_available": model_status[
+                            "embedding_model_available"
+                        ],
                         "model": model_status["model"],
+                        "embedding_model": model_status["embedding_model"],
                         "error": model_status["error"],
                         "route_planner_ready": router.available,
                         "offline": True,
                     },
                 )
+                return
+            source_prefix = "/api/source/"
+            if parsed.path.startswith(source_prefix):
+                source_id = unquote(parsed.path[len(source_prefix) :])
+                relative_path = Path(source_id)
+                if (
+                    not source_id
+                    or "\x00" in source_id
+                    or relative_path.is_absolute()
+                    or ".." in relative_path.parts
+                ):
+                    self._send_json(400, {"error": "Invalid local source identifier."})
+                    return
+                try:
+                    source_path = (knowledge.directory / relative_path).resolve()
+                    source_path.relative_to(knowledge.directory.resolve())
+                except (OSError, ValueError):
+                    self._send_json(404, {"error": "Local source not found."})
+                    return
+                if (
+                    not source_path.is_file()
+                    or source_path.suffix.lower() not in knowledge.SUPPORTED_SUFFIXES
+                ):
+                    self._send_json(404, {"error": "Local source not found."})
+                    return
+                if source_path.stat().st_size > MAX_SOURCE_BYTES:
+                    self._send_json(413, {"error": "Local source is too large to open."})
+                    return
+
+                source_url = knowledge.source_url(source_path)
+                if source_url and _source_is_online(source_url):
+                    self.send_response(302)
+                    self.send_header("Location", source_url)
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+
+                content = source_path.read_bytes()
+                content_type, _ = mimetypes.guess_type(source_path.name)
+                if content_type is None:
+                    content_type = "application/octet-stream"
+                if content_type.startswith("text/"):
+                    content_type += "; charset=utf-8"
+                self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Disposition", f"inline; filename*=UTF-8''{quote(source_path.name)}")
+                self.send_header("Content-Length", str(len(content)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                if content_type.startswith("text/html"):
+                    self.send_header(
+                        "Content-Security-Policy",
+                        "default-src 'none'; img-src data: https:; "
+                        "style-src 'unsafe-inline' https:; base-uri 'none'",
+                    )
+                self.end_headers()
+                self.wfile.write(content)
                 return
             if parsed.path == "/api/map":
                 if not router.available:
@@ -225,12 +321,24 @@ def make_server(
             if not query:
                 self._send_json(400, {"error": "Message must not be empty."})
                 return
-            try:
-                results = self._search_results(query)
-            except ValueError as error:
-                self._send_json(400, {"error": str(error)})
+            if len(query) > MAX_QUERY_LENGTH:
+                self._send_json(
+                    400,
+                    {
+                        "error": (
+                            f"Search query must be at most {MAX_QUERY_LENGTH} "
+                            "characters."
+                        )
+                    },
+                )
                 return
             routes: list[dict[str, Any]] = []
+            articles_by_source: dict[str, dict[str, str]] = {}
+            process_events: list[dict[str, Any]] = []
+            tool_events: dict[str, dict[str, Any]] = {}
+            model_name = getattr(chat_model, "model", "injected")
+            if not isinstance(model_name, str):
+                model_name = "injected"
 
             async def authorize_report(call_id: str, report: str) -> bool:
                 return False
@@ -242,10 +350,102 @@ def make_server(
                 result: str | None,
                 status: str,
             ) -> None:
+                event = tool_events.get(call_id)
+                if event is None:
+                    event = {
+                        "type": "tool",
+                        "name": name,
+                        "arguments": arguments,
+                        "status": status,
+                        "result": result,
+                    }
+                    process_events.append(event)
+                    tool_events[call_id] = event
+                else:
+                    event["status"] = status
+                    event["result"] = result
                 if name == "plan_route" and status == "completed" and result:
                     route = json.loads(result)
                     if isinstance(route, dict):
                         routes.append(route)
+                if name == "search_knowledge" and status == "completed" and result:
+                    search_result = json.loads(result)
+                    matches = search_result.get("results")
+                    if not isinstance(matches, list):
+                        raise LocalModelError(
+                            "Agent returned invalid local search results."
+                        )
+                    for match in matches:
+                        if not isinstance(match, dict):
+                            raise LocalModelError(
+                                "Agent returned an invalid local source."
+                            )
+                        source = match.get("source")
+                        source_id = match.get("source_id")
+                        section = match.get("section")
+                        text = match.get("text")
+                        source_url = match.get("source_url")
+                        citation = match.get("citation")
+                        if (
+                            not isinstance(source, str)
+                            or not isinstance(source_id, str)
+                            or not isinstance(section, str)
+                            or not isinstance(text, str)
+                            or (source_url is not None and not isinstance(source_url, str))
+                            or not isinstance(citation, str)
+                        ):
+                            raise LocalModelError(
+                                "Agent returned incomplete local source information."
+                            )
+                        relative_path = Path(source_id)
+                        if relative_path.is_absolute() or ".." in relative_path.parts:
+                            raise LocalModelError(
+                                "Agent returned an invalid local source identifier."
+                            )
+                        source_path = (knowledge.directory / relative_path).resolve()
+                        try:
+                            source_path.relative_to(knowledge.directory.resolve())
+                        except ValueError as error:
+                            raise LocalModelError(
+                                "Agent returned a source outside the local library."
+                            ) from error
+                        if source_path.name != source:
+                            raise LocalModelError(
+                                "Agent returned mismatched local source information."
+                            )
+                        article = _serialize_result(
+                            SearchResult(
+                                text=text,
+                                source=str(source_path),
+                                section=section,
+                                source_url=source_url,
+                            ),
+                            knowledge,
+                        )
+                        article["citation"] = citation
+                        articles_by_source[article["id"]] = article
+
+            async def on_model_request(
+                messages: list[dict[str, Any]],
+                tools: list[dict[str, Any]],
+            ) -> None:
+                process_events.append(
+                    {
+                        "type": "model_request",
+                        "messages": json.loads(
+                            json.dumps(messages, ensure_ascii=False)
+                        ),
+                        "tools": json.loads(json.dumps(tools, ensure_ascii=False)),
+                    }
+                )
+
+            def process_trace() -> dict[str, Any]:
+                return {
+                    "question": query,
+                    "model": model_name,
+                    "stream": False,
+                    "events": process_events,
+                }
 
             try:
                 answer = asyncio.run(
@@ -253,12 +453,24 @@ def make_server(
                         query,
                         authorize_report=authorize_report,
                         on_tool_update=on_tool_update,
+                        on_model_request=on_model_request,
                     )
                 )
             except LocalModelError as error:
+                for event in process_events:
+                    if event["type"] == "tool" and event["status"] == "in_progress":
+                        event["status"] = "failed"
+                        event["result"] = json.dumps(
+                            {"error": str(error)}, ensure_ascii=False
+                        )
                 self._send_json(
                     503,
-                    {"error": str(error), "articles": results, "routes": routes},
+                    {
+                        "error": str(error),
+                        "articles": list(articles_by_source.values()),
+                        "routes": routes,
+                        "process": process_trace(),
+                    },
                 )
                 return
             self._send_json(
@@ -266,8 +478,9 @@ def make_server(
                 {
                     "mode": "local-llm",
                     "answer": answer,
-                    "articles": results,
+                    "articles": list(articles_by_source.values()),
                     "routes": routes,
+                    "process": process_trace(),
                 },
             )
 
@@ -284,7 +497,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--data-dir",
         type=Path,
-        default=Path(os.environ.get("TRINITITE_DATA_DIR", ROOT / "data" / "govpl")),
+        default=data_directory() / "govpl",
         help="Directory containing local knowledge files.",
     )
     args = parser.parse_args(argv)

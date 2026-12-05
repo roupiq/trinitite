@@ -12,9 +12,9 @@ bezpieczeństwa, pokazywaniu źródeł oraz zapisywaniu raportów na urządzeniu
   dostępny; zapis w `data/govpl/` pozwala korzystać z ostatniej kopii offline.
 - Lokalne raporty/incydenty.
 
-Agent ACP korzysta z lokalnego Ollama i lokalnego wyszukiwania. Raport nie jest
-zapisywany bez jednorazowej zgody operatora w kliencie ACP. Prototyp nie zastępuje
-służb ratunkowych ani profesjonalnej porady.
+Agent ACP korzysta z lokalnego Ollama i wyszukiwania RAG po embeddingach
+lokalnych źródeł. Raport nie jest zapisywany bez jednorazowej zgody operatora
+w kliencie ACP. Prototyp nie zastępuje służb ratunkowych ani profesjonalnej porady.
 
 ## Podział pracy dla 3 osób
 
@@ -30,8 +30,8 @@ służb ratunkowych ani profesjonalnej porady.
 
 ### Osoba 2 — wiedza lokalna i cytowania
 
-- Rozszerzyć `trinitite/knowledge.py` o ekstrakcję tekstu z pobranych HTML/PDF
-  oraz wyszukiwanie odpowiednie dla wybranego modelu (np. RAG).
+- Rozszerzać `trinitite/knowledge.py` o ekstrakcję tekstu z nowych formatów
+  źródeł; obecny RAG indeksuje lokalne pliki tekstowe, HTML i PDF.
 - Utrzymywać listę źródeł w `config/govpl_sources.txt`; sprawdzać aktualność,
   pochodzenie i licencję materiałów.
 - Zapewnić, że odpowiedź wskazuje plik/sekcję, a brak źródła jest zgłaszany
@@ -66,6 +66,7 @@ pobierz model i uruchom interfejs:
 ```sh
 make install-deps
 make model
+make sync-gov
 make map
 make ui
 ```
@@ -74,14 +75,18 @@ make ui
 sprawdza wymóg Python 3.10+, pobiera i uruchamia oficjalny instalator Ollama
 z `ollama.com`, a następnie tworzy `.venv` i instaluje projekt Python. Może
 poprosić o hasło sudo. Jeśli Ollama jest już dostępna w `PATH`, jej instalacja
-nie jest powtarzana. Komenda obsługuje Debian, Ubuntu i WSL z Ubuntu/Debian;
-inne dystrybucje wymagają ręcznej instalacji tych zależności.
+nie jest powtarzana. Komenda obsługuje Debian, Ubuntu, Mint i ich pochodne
+zgłaszające zgodność przez `ID_LIKE`. W innych runtime'ach może pominąć instalację
+systemową, jeśli wymagane narzędzia są już dostępne; w przeciwnym razie zależności
+trzeba zainstalować w systemie hosta.
 
-`make setup` tworzy lokalne środowisko `.venv`, `make model` pobiera model
-`llama3.2:1b` (około 1,3 GB), a `make map` pobiera i buduje lokalną mapę OSM
-Warszawy. `make build` buduje wheel w `dist/`, a `make test` uruchamia testy.
-Ponowne pobranie z `make model` nie pobiera ponownie modelu już zainstalowanego
-w Ollama. Jeśli jej serwer nie uruchamia
+`make setup` tworzy lokalne środowisko `.venv`, `make model` pobiera model czatu
+`llama3.2:1b` i embeddingów `nomic-embed-text`, a `make map` pobiera i buduje
+lokalną mapę OSM Warszawy. `make build` buduje wheel w `dist/`, a `make test`
+uruchamia testy. Ponowne pobranie z `make model` nie pobiera ponownie modeli już
+zainstalowanych w Ollama. Inne modele można wskazać przez
+`make model MODEL=qwen2.5:1.5b EMBEDDING_MODEL=nomic-embed-text` albo zmienne
+`TRINITITE_MODEL` i `TRINITITE_EMBEDDING_MODEL`. Jeśli serwer Ollama nie uruchamia
 się automatycznie, uruchom `ollama serve` w osobnym terminalu. Inny model
 można wskazać przez `make model MODEL=llama3.2:3b` lub zmienną
 `TRINITITE_MODEL`. Można też wykonać kroki bez `make`:
@@ -90,6 +95,11 @@ można wskazać przez `make model MODEL=llama3.2:3b` lub zmienną
 bash scripts/setup.sh
 bash scripts/download-model.sh
 ```
+
+`make sync-gov` pobiera lub odświeża adresy z `config/govpl_sources.txt` do
+`data/govpl/`, skąd korzysta RAG. Uruchom je, gdy Internet jest dostępny; jeśli
+pobranie się nie powiedzie, wcześniej pobrane kopie pozostają na dysku i można
+uruchomić aplikację offline.
 
 W WSL uruchamiaj polecenia z katalogu repozytorium wewnątrz dystrybucji Linux
 i używaj Ollama dostępnej w tej samej dystrybucji. Jeśli Ollama działa po
@@ -105,16 +115,19 @@ python3 -m trinitite.ui_server
 ```
 
 Otwórz `http://127.0.0.1:8000`. Serwer udostępnia pliki z `ui/` i lokalne
-wyszukiwanie w `data/govpl/`; można wskazać inny katalog przez
-`TRINITITE_DATA_DIR` lub opcję `--data-dir`. Serwer nasłuchuje wyłącznie na
+wyszukiwanie w `data/govpl/`. Zmienna `TRINITITE_DATA_DIR` wskazuje katalog
+główny danych (źródła RAG są w jego podkatalogu `govpl`), a opcja `--data-dir`
+pozwala wskazać bezpośrednio katalog źródeł. Serwer nasłuchuje wyłącznie na
 loopback, a interfejs i API nie wymagają Internetu.
 
-Interfejs używa lokalnego Ollama i pobranego modelu. Model najpierw
-przeszukuje lokalne pliki `.txt`, `.md`, `.html` i `.htm`, a odpowiedzi oparte
-na znalezionych fragmentach cytuje w panelu źródeł. Gdy baza nie ma pasujących
-danych, model może odpowiedzieć z wiedzy ogólnej i jawnie zaznacza brak
-lokalnych cytowań. Gdy Ollama lub model jest niedostępny, czat pokazuje jawny
-błąd zamiast udawać odpowiedź modelu; lokalne wyszukiwanie plików nadal działa.
+Interfejs i agent używają lokalnego Ollama. Pytanie oraz fragmenty z najwyższym
+podobieństwem embeddingów w lokalnych plikach `.txt`, `.md`, `.html`, `.htm` i `.pdf`
+trafiają do modelu czatu. Panel pokazuje wykorzystane fragmenty i cytowania.
+Jeśli plik ma metadane pobrania z `gov.pl`, źródło zawiera także zweryfikowany
+odnośnik do oryginalnej strony. Gdy baza nie ma pasujących danych, model może
+odpowiedzieć z wiedzy ogólnej i jawnie zaznacza brak lokalnych cytowań. Gdy
+Ollama lub któryś z modeli jest niedostępny, czat pokazuje jawny błąd; lokalne
+wyszukiwanie tekstowe z panelu źródeł nadal działa.
 Mapa i planowanie tras działają offline po pobraniu grafu OSM. `make map`
 instaluje potrzebną zależność do pobierania danych, pobiera wyciąg OSM i zapisuje
 gotowy graf w `data/osm/warsaw_drive.json.gz`. Konwersja używa strumieniowego
@@ -134,8 +147,10 @@ samych danych co formularz.
 Zamknięcia są zgłoszeniami użytkownika, automatycznie wygasają po 2 godzinach,
 a czasy trasy są przybliżone — bez informacji o ruchu na żywo. Dane mapy
 pochodzą z OpenStreetMap i są udostępniane na licencji ODbL; atrybucja jest
-widoczna w panelu mapy. API (`POST /api/chat`, `POST /api/route`,
-`GET /api/map`, `GET /api/articles?query=...` i `GET /api/health`) jest lokalne.
+widoczna w panelu mapy. API (`POST /api/chat`, `POST /api/route`, `GET /api/map`,
+`GET /api/articles?query=...`, `GET /api/source/<id>` i `GET /api/health`) jest
+lokalne. Link źródła otwiera gov.pl, gdy strona jest osiągalna, a w przeciwnym
+razie serwuje zapisaną lokalnie kopię.
 
 Jeśli Ollama nie uruchamia się automatycznie jako usługa, uruchom ją osobno
 poleceniem `ollama serve`. JetBrains uruchamia agenta automatycznie po dodaniu
@@ -162,10 +177,16 @@ Pozostałe polecenia lokalne:
 .venv/bin/python -m unittest discover -s tests
 ```
 
-Konfiguracja modelu: `TRINITITE_MODEL` (domyślnie `llama3.2:1b`) oraz
-`TRINITITE_OLLAMA_URL` (domyślnie `http://127.0.0.1:11434`). Adres musi wskazywać
-na loopback; adapter odrzuca zdalne adresy i przekierowania poza urządzenie.
+Konfiguracja modeli: `TRINITITE_MODEL` (domyślnie `llama3.2:1b`),
+`TRINITITE_EMBEDDING_MODEL` (domyślnie `nomic-embed-text`) oraz
+`TRINITITE_OLLAMA_URL` (domyślnie `http://127.0.0.1:11434`). Adres musi
+wskazywać na loopback; adapter odrzuca zdalne adresy i przekierowania poza urządzenie.
 Ścieżka danych konfigurowana jest przez `TRINITITE_DATA_DIR`.
+Limity narzędzi na jedną odpowiedź można zmienić przez
+`TRINITITE_MAX_TOOL_ROUNDS` (domyślnie `4`) i `TRINITITE_MAX_TOOL_CALLS`
+(domyślnie `8`); obie wartości muszą być dodatnimi liczbami całkowitymi.
+Limit wywołań obejmuje początkowe, obowiązkowe wyszukiwanie RAG.
+Przykład: `TRINITITE_MAX_TOOL_ROUNDS=6 TRINITITE_MAX_TOOL_CALLS=12 make ui`.
 
 `sync-gov` wykonuje jedną próbę pobrania. `--watch` ponawia ją co 300 sekund
 domyślnie, dopóki proces działa (można uruchomić go w osobnym terminalu).

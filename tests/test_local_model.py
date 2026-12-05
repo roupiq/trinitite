@@ -56,6 +56,23 @@ class LocalModelTests(unittest.TestCase):
         with self.assertRaises(LocalModelError):
             OllamaChatModel(base_url="http://example.com:11434")
 
+    def test_embed_sends_passages_to_the_configured_local_embedding_model(self):
+        opener = Mock()
+        opener.open.return_value = FakeResponse(
+            {"embeddings": [[0.1, 0.2], [0.3, 0.4]]}
+        )
+
+        with patch("trinitite.local_model.build_opener", return_value=opener):
+            model = OllamaChatModel(embedding_model="nomic-embed-text")
+            embeddings = model.embed(["first passage", "second passage"])
+
+        request = opener.open.call_args.args[0]
+        payload = json.loads(request.data)
+        self.assertEqual(request.full_url, "http://127.0.0.1:11434/api/embed")
+        self.assertEqual(payload["model"], "nomic-embed-text")
+        self.assertEqual(payload["input"], ["first passage", "second passage"])
+        self.assertEqual(embeddings, [[0.1, 0.2], [0.3, 0.4]])
+
     def test_health_reports_when_model_has_not_been_pulled(self):
         opener = Mock()
         opener.open.return_value = FakeResponse({"models": []})
@@ -65,7 +82,22 @@ class LocalModelTests(unittest.TestCase):
 
         self.assertTrue(status["connected"])
         self.assertFalse(status["model_available"])
+        self.assertFalse(status["embedding_model_available"])
         self.assertIn("make model", status["error"])
+
+    def test_health_requires_both_chat_and_embedding_models(self):
+        opener = Mock()
+        opener.open.return_value = FakeResponse(
+            {"models": [{"name": "llama3.2:1b"}]}
+        )
+
+        with patch("trinitite.local_model.build_opener", return_value=opener):
+            status = OllamaChatModel().health()
+
+        self.assertTrue(status["chat_model_available"])
+        self.assertFalse(status["embedding_model_available"])
+        self.assertFalse(status["model_available"])
+        self.assertIn("nomic-embed-text", status["error"])
 
 
 if __name__ == "__main__":

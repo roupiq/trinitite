@@ -102,6 +102,9 @@ class WarsawRouterTests(unittest.TestCase):
                 self.calls = 0
                 self.tool_names = []
 
+            def embed(self, texts):
+                return [[1.0, 0.0] for _ in texts]
+
             def chat(self, messages, tools):
                 self.calls += 1
                 self.tool_names = [
@@ -156,6 +159,9 @@ class WarsawRouterTests(unittest.TestCase):
             def __init__(self):
                 self.calls = 0
                 self.tool_names = []
+
+            def embed(self, texts):
+                return [[1.0, 0.0] for _ in texts]
 
             def chat(self, messages, tools):
                 self.calls += 1

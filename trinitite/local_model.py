@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import math
 import os
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -11,6 +12,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 DEFAULT_MODEL = "llama3.2:1b"
+DEFAULT_EMBEDDING_MODEL = "nomic-embed-text"
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
@@ -38,11 +40,17 @@ class OllamaChatModel:
         model: str | None = None,
         base_url: str | None = None,
         *,
+        embedding_model: str | None = None,
         timeout: float = 120.0,
     ) -> None:
         self.model = model or os.environ.get("TRINITITE_MODEL", DEFAULT_MODEL)
         if not self.model.strip():
             raise LocalModelError("TRINITITE_MODEL must not be empty.")
+        self.embedding_model = embedding_model or os.environ.get(
+            "TRINITITE_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL
+        )
+        if not self.embedding_model.strip():
+            raise LocalModelError("TRINITITE_EMBEDDING_MODEL must not be empty.")
         if timeout <= 0:
             raise LocalModelError("Ollama request timeout must be positive.")
         configured_url = base_url or os.environ.get(
@@ -127,6 +135,8 @@ class OllamaChatModel:
             raise LocalModelError("Ollama returned invalid JSON.") from error
         if not isinstance(response_data, dict):
             raise LocalModelError("Ollama returned an invalid response.")
+        if isinstance(response_data.get("error"), str):
+            raise LocalModelError(f"Ollama: {response_data['error']}")
         return response_data
 
     def health(self) -> dict[str, Any]:
@@ -136,27 +146,84 @@ class OllamaChatModel:
             return {
                 "connected": False,
                 "model_available": False,
+                "chat_model_available": False,
+                "embedding_model_available": False,
                 "model": self.model,
+                "embedding_model": self.embedding_model,
                 "error": str(error),
             }
 
         models = response.get("models")
         if not isinstance(models, list):
             raise LocalModelError("Ollama returned an invalid model list.")
-        model_available = any(
-            isinstance(item, dict) and item.get("name") == self.model
+        installed_names = {
+            item["name"]
             for item in models
-        )
+            if isinstance(item, dict) and isinstance(item.get("name"), str)
+        }
+
+        def is_installed(name: str) -> bool:
+            return name in installed_names or (
+                ":" not in name and f"{name}:latest" in installed_names
+            )
+
+        chat_model_available = is_installed(self.model)
+        embedding_model_available = is_installed(self.embedding_model)
+        model_available = chat_model_available and embedding_model_available
+        missing_models = [
+            name
+            for name, available in (
+                (self.model, chat_model_available),
+                (self.embedding_model, embedding_model_available),
+            )
+            if not available
+        ]
         return {
             "connected": True,
             "model_available": model_available,
+            "chat_model_available": chat_model_available,
+            "embedding_model_available": embedding_model_available,
             "model": self.model,
+            "embedding_model": self.embedding_model,
             "error": (
                 None
                 if model_available
-                else f"Model {self.model} is not downloaded; run `make model`."
+                else (
+                    f"Model(s) not downloaded: {', '.join(missing_models)}. "
+                    "Run `make model`."
+                )
             ),
         }
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        if any(not isinstance(text, str) or not text.strip() for text in texts):
+            raise LocalModelError("Embedding inputs must be non-empty text.")
+        response = self._request_json(
+            "/api/embed",
+            payload={"model": self.embedding_model, "input": texts},
+        )
+        embeddings = response.get("embeddings")
+        if not isinstance(embeddings, list) or len(embeddings) != len(texts):
+            raise LocalModelError("Ollama returned an invalid embeddings list.")
+
+        vectors: list[list[float]] = []
+        for embedding in embeddings:
+            if not isinstance(embedding, list) or not embedding:
+                raise LocalModelError("Ollama returned an invalid embedding vector.")
+            if any(isinstance(value, bool) for value in embedding):
+                raise LocalModelError("Ollama returned non-numeric embeddings.")
+            try:
+                vector = [float(value) for value in embedding]
+            except (TypeError, ValueError, OverflowError) as error:
+                raise LocalModelError(
+                    "Ollama returned non-numeric embeddings."
+                ) from error
+            if any(not math.isfinite(value) for value in vector):
+                raise LocalModelError("Ollama returned invalid embedding values.")
+            vectors.append(vector)
+        return vectors
 
     def chat(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]

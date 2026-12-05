@@ -25,17 +25,57 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 async function requestJson(path, options) {
   const response = await fetch(path, options);
   const payload = await response.json();
-  if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+  if (!response.ok) {
+    const error = new Error(payload.error || `Request failed (${response.status})`);
+    error.payload = payload;
+    throw error;
+  }
   return payload;
+}
+
+function articleSourceHref(article) {
+  return `/api/source/${encodeURIComponent(article.id)}`;
 }
 
 function showArticle(article) {
   articleTitle.textContent = article.section || article.title;
   articleExcerpt.textContent = article.text;
-  articleSource.textContent = article.source;
+  articleSource.textContent = article.source_url || article.source;
+  articleSource.href = articleSourceHref(article);
+  articleSource.target = "_blank";
+  articleSource.rel = "noopener noreferrer";
   sourceList.querySelectorAll(".source-card").forEach((card) => {
     card.classList.toggle("selected", card.dataset.article === article.id);
   });
+}
+
+function appendAnswerWithCitations(body, text, matches) {
+  const articlesByCitation = new Map(
+    matches.map((article, index) => [
+      article.citation || `[S${index + 1}]`,
+      article,
+    ]),
+  );
+  const marker = /\[S\d+\]/g;
+  let cursor = 0;
+  for (const citation of text.matchAll(marker)) {
+    body.append(document.createTextNode(text.slice(cursor, citation.index)));
+    const article = articlesByCitation.get(citation[0]);
+    if (!article) {
+      body.append(document.createTextNode(citation[0]));
+    } else {
+      const reference = document.createElement("a");
+      reference.className = "answer-inline-citation";
+      reference.href = articleSourceHref(article);
+      reference.target = "_blank";
+      reference.rel = "noopener noreferrer";
+      reference.textContent = citation[0];
+      reference.setAttribute("aria-label", `Open source ${citation[0]}`);
+      body.append(reference);
+    }
+    cursor = citation.index + citation[0].length;
+  }
+  body.append(document.createTextNode(text.slice(cursor)));
 }
 
 function renderArticles(matches) {
@@ -60,7 +100,7 @@ function renderArticles(matches) {
 
     const type = document.createElement("span");
     type.className = "source-type";
-    type.textContent = "LOCAL FILE";
+    type.textContent = article.source_url ? "OFFICIAL GOV.PL SOURCE" : "LOCAL FILE";
     const title = document.createElement("span");
     title.className = "source-title";
     title.textContent = article.section || article.title;
@@ -164,7 +204,195 @@ function renderRoute(route) {
   document.querySelector("#map-scale").textContent = "Route shown · estimated, not live traffic";
 }
 
-function appendMessage(role, text, matches = [], mode = "answer") {
+function appendThinkingIndicator() {
+  const message = document.createElement("div");
+  message.className = "message assistant-message thinking-message";
+
+  const avatar = document.createElement("div");
+  avatar.className = "avatar assistant-avatar";
+  avatar.textContent = "⌕";
+
+  const content = document.createElement("div");
+  const meta = document.createElement("div");
+  meta.className = "message-meta";
+  meta.textContent = `LOCAL ${activeModel.toUpperCase()} · THINKING`;
+
+  const bubble = document.createElement("div");
+  bubble.className = "thinking-bubble";
+
+  const label = document.createElement("span");
+  label.className = "thinking-label";
+  label.setAttribute("role", "status");
+  label.textContent = "Thinking";
+
+  const dots = document.createElement("span");
+  dots.className = "thinking-dots";
+  dots.setAttribute("aria-hidden", "true");
+  for (let index = 0; index < 3; index += 1) {
+    dots.append(document.createElement("span"));
+  }
+
+  const elapsed = document.createElement("time");
+  elapsed.className = "thinking-elapsed";
+  elapsed.setAttribute("aria-live", "off");
+  elapsed.textContent = "0:00";
+
+  bubble.append(label, dots, elapsed);
+  content.append(meta, bubble);
+  message.append(avatar, content);
+  conversation.append(message);
+  conversation.scrollTop = conversation.scrollHeight;
+
+  const startedAt = Date.now();
+  const updateElapsed = () => {
+    const seconds = Math.floor((Date.now() - startedAt) / 1000);
+    elapsed.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  };
+  const timer = window.setInterval(updateElapsed, 1000);
+
+  return () => {
+    window.clearInterval(timer);
+    message.remove();
+  };
+}
+
+function appendTraceBlock(parent, title, value) {
+  const section = document.createElement("details");
+  section.className = "process-section";
+  const summary = document.createElement("summary");
+  summary.textContent = title;
+  const pre = document.createElement("pre");
+  if (typeof value === "string") {
+    pre.textContent = value;
+  } else {
+    pre.textContent = JSON.stringify(value, null, 2);
+  }
+  section.append(summary, pre);
+  parent.append(section);
+}
+
+function formatToolResult(result) {
+  if (typeof result !== "string") return JSON.stringify(result, null, 2);
+  try {
+    return JSON.stringify(JSON.parse(result), null, 2);
+  } catch {
+    return result;
+  }
+}
+
+function appendProcessPanel(parent, process) {
+  if (!process || !Array.isArray(process.events)) return;
+  const panel = document.createElement("details");
+  panel.className = "process-panel";
+  const summary = document.createElement("summary");
+  summary.textContent = "Show model process";
+  panel.append(summary);
+
+  const note = document.createElement("p");
+  note.className = "process-note";
+  note.textContent =
+    "This shows the data and tools sent to the model, not its hidden reasoning.";
+  panel.append(note);
+  appendTraceBlock(panel, "Your question", process.question || "");
+
+  const requests = process.events.filter((event) => event.type === "model_request");
+  const firstRequest = requests[0];
+  const systemMessage = firstRequest?.messages?.find(
+    (message) => message.role === "system",
+  );
+  if (systemMessage) {
+    appendTraceBlock(panel, "System instructions and context", systemMessage.content);
+  }
+  if (firstRequest?.tools) {
+    appendTraceBlock(panel, "Tools available to the model", firstRequest.tools);
+  }
+
+  const searchEvents = process.events.filter(
+    (event) => event.type === "tool" && event.name === "search_knowledge",
+  );
+  const passages = [];
+  for (const event of searchEvents) {
+    if (event.status !== "completed" || typeof event.result !== "string") continue;
+    try {
+      const results = JSON.parse(event.result).results;
+      if (Array.isArray(results)) passages.push(...results);
+    } catch {
+      // Invalid search output is still visible in the tool event below.
+    }
+  }
+  const ragSection = document.createElement("details");
+  ragSection.className = "process-section";
+  const ragSummary = document.createElement("summary");
+  ragSummary.textContent = `Retrieved RAG passages (${passages.length})`;
+  ragSection.append(ragSummary);
+  if (!passages.length) {
+    const empty = document.createElement("p");
+    empty.textContent = "The search did not return any passages.";
+    ragSection.append(empty);
+  }
+  passages.forEach((passage) => {
+    const article = document.createElement("article");
+    article.className = "process-passage";
+    const heading = document.createElement("strong");
+    heading.textContent = [
+      passage.citation,
+      passage.section || passage.source || "Źródło lokalne",
+    ].filter(Boolean).join(" · ");
+    const source = document.createElement("small");
+    source.textContent = passage.source || "";
+    const text = document.createElement("p");
+    text.textContent = passage.text || "";
+    article.append(heading, source, text);
+    ragSection.append(article);
+  });
+  panel.append(ragSection);
+
+  const timeline = document.createElement("div");
+  timeline.className = "process-timeline";
+  process.events.forEach((event, index) => {
+    const item = document.createElement("details");
+    item.className = "process-section";
+    if (event.type === "model_request") {
+      item.classList.add("process-request");
+      const summaryText = `Model request · round ${requests.indexOf(event) + 1}`;
+      const payload = {
+        model: process.model,
+        messages: event.messages,
+        tools: event.tools,
+        stream: process.stream,
+      };
+      const summaryItem = document.createElement("summary");
+      summaryItem.textContent = summaryText;
+      const pre = document.createElement("pre");
+      pre.textContent = JSON.stringify(payload, null, 2);
+      item.append(summaryItem, pre);
+    } else if (event.type === "tool") {
+      const summaryItem = document.createElement("summary");
+      summaryItem.textContent =
+        `Tool: ${event.name} · ${event.status || "unknown"}`;
+      item.append(summaryItem);
+      appendTraceBlock(item, "Arguments", event.arguments || {});
+      if (event.result !== null && event.result !== undefined) {
+        appendTraceBlock(item, "Result", formatToolResult(event.result));
+      }
+    } else {
+      return;
+    }
+    item.dataset.step = String(index + 1);
+    timeline.append(item);
+  });
+  if (timeline.childElementCount) {
+    const timelineSection = document.createElement("details");
+    timelineSection.className = "process-section";
+    const timelineSummary = document.createElement("summary");
+    timelineSummary.textContent = "Process timeline";
+    timelineSection.append(timelineSummary, timeline);
+    panel.append(timelineSection);
+  }
+  parent.append(panel);
+}
+
+function appendMessage(role, text, matches = [], mode = "answer", process = null) {
   const message = document.createElement("div");
   message.className = `message ${role === "user" ? "user-message" : "assistant-message"}`;
   const avatar = document.createElement("div");
@@ -185,18 +413,23 @@ function appendMessage(role, text, matches = [], mode = "answer") {
 
   const body = document.createElement(role === "user" ? "div" : "p");
   if (role === "user") body.className = "message-bubble";
-  body.textContent = text;
+  if (role === "user") {
+    body.textContent = text;
+  } else {
+    appendAnswerWithCitations(body, text, matches);
+  }
   content.append(body);
 
   if (role === "assistant" && matches.length) {
     const citations = document.createElement("div");
     citations.className = "citation-row";
     matches.forEach((article, index) => {
-      const citation = document.createElement("button");
-      citation.type = "button";
+      const citation = document.createElement("a");
       citation.className = "citation";
-      citation.textContent = `[S${index + 1}] ${article.section || article.title} ↗`;
-      citation.addEventListener("click", () => showArticle(article));
+      citation.href = articleSourceHref(article);
+      citation.target = "_blank";
+      citation.rel = "noopener noreferrer";
+      citation.textContent = `${article.citation || `[S${index + 1}]`} ${article.section || article.title} ↗`;
       citations.append(citation);
     });
     content.append(citations);
@@ -205,11 +438,12 @@ function appendMessage(role, text, matches = [], mode = "answer") {
     const note = document.createElement("div");
     note.className = "answer-note";
     note.textContent = mode === "error"
-      ? "ⓘ Check that Ollama is running and the configured model is downloaded."
+      ? "ⓘ Check that Ollama is running and both the chat and embedding models are downloaded."
       : matches.length
-        ? "ⓘ Generated by the local model; matching local files are cited above."
+        ? "ⓘ Generated by the local model from retrieved passages; citations link to verified gov.pl sources when available."
         : "ⓘ No matching local files. This general-knowledge answer is not verified against local sources.";
     content.append(note);
+    appendProcessPanel(content, process);
   }
   message.append(avatar, content);
   conversation.append(message);
@@ -222,14 +456,28 @@ async function searchArticles(query) {
   renderArticles(response.articles);
 }
 
+input.addEventListener("keydown", (event) => {
+  if (
+    event.key === "Enter" &&
+    !event.shiftKey &&
+    !event.isComposing &&
+    event.keyCode !== 229
+  ) {
+    event.preventDefault();
+    form.requestSubmit();
+  }
+});
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
+  const sendButton = form.querySelector(".send-button");
+  if (sendButton.disabled) return;
   const text = input.value.trim();
   if (!text) return;
   appendMessage("user", text);
   input.value = "";
-  const sendButton = form.querySelector(".send-button");
   sendButton.disabled = true;
+  const removeThinkingIndicator = appendThinkingIndicator();
   try {
     const response = await requestJson("/api/chat", {
       method: "POST",
@@ -245,10 +493,19 @@ form.addEventListener("submit", async (event) => {
     }
     if (response.routes?.length) renderRoute(response.routes[response.routes.length - 1]);
     renderArticles(response.articles);
-    appendMessage("assistant", response.answer, response.articles);
+    removeThinkingIndicator();
+    appendMessage("assistant", response.answer, response.articles, "answer", response.process);
   } catch (error) {
-    appendMessage("assistant", `Local backend error: ${error.message}`, [], "error");
+    removeThinkingIndicator();
+    appendMessage(
+      "assistant",
+      `Local backend error: ${error.message}`,
+      error.payload?.articles || [],
+      "error",
+      error.payload?.process,
+    );
   } finally {
+    removeThinkingIndicator();
     sendButton.disabled = false;
     input.focus();
   }
