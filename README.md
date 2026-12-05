@@ -12,20 +12,21 @@ bezpieczeństwa, pokazywaniu źródeł oraz zapisywaniu raportów na urządzeniu
   dostępny; zapis w `data/govpl/` pozwala korzystać z ostatniej kopii offline.
 - Lokalne raporty/incydenty.
 
-Integracja z ACP i rzeczywisty lokalny model językowy są wymaganymi elementami
-docelowymi, ale nie są jeszcze zaimplementowane w tym szkielecie. Obecny agent
-pokazuje wyniki wyszukiwania deterministycznie i nie powinien być traktowany
-jak system udzielający porad ratunkowych.
+Agent ACP korzysta z lokalnego Ollama i lokalnego wyszukiwania. Raport nie jest
+zapisywany bez jednorazowej zgody operatora w kliencie ACP. Prototyp nie zastępuje
+służb ratunkowych ani profesjonalnej porady.
 
 ## Podział pracy dla 3 osób
 
 ### Osoba 1 — agent, model lokalny i ACP
 
-- Dodać adapter do lokalnego modelu (np. Ollama lub `llama.cpp`) bez wywołań
-  usług chmurowych.
-- Zaimplementować ACP po stdio i przetestować połączenie z JetBrains Air.
-- Przygotować instrukcję konfiguracji `~/.jetbrains/acp.json`.
-- Zintegrować wywołania narzędzi `search_knowledge` i `save_report`.
+- Zaimplementowano adapter do lokalnego Ollama; połączenia są ograniczone do
+  loopback, bez zdalnych endpointów.
+- Zaimplementowano serwer ACP po stdio w `trinitite/acp_server.py`.
+- Przygotowano przykład `~/.jetbrains/acp.json` w
+  `config/acp.example.json`; należy podmienić ścieżki na lokalne.
+- Zintegrowano narzędzia `search_knowledge` i `save_report`; zapis raportu
+  wymaga każdorazowej zgody operatora.
 
 ### Osoba 2 — wiedza lokalna i cytowania
 
@@ -58,17 +59,44 @@ zanim nie przejdą testy ACP i pracy offline.
 
 ## Uruchomienie szkieletu
 
-Wymagany jest Python 3.10+; szkielet korzysta wyłącznie ze standardowej
-biblioteki.
+Wymagany jest Python 3.10+, Ollama i model pobrany przed odłączeniem Internetu.
+Zależność ACP instalowana jest jednorazowo w środowisku projektu:
 
 ```sh
-python -m trinitite sync-gov
-python -m trinitite sync-gov --watch --interval 300
-python -m trinitite search "blackout"
-python -m trinitite ask "Co zrobić podczas długotrwałego braku prądu?"
-python -m trinitite report "Przykładowy raport operatora"
-python -m unittest discover -s tests
+python3 -m venv .venv
+.venv/bin/python -m pip install -e .
+ollama pull llama3.2:latest
 ```
+
+Jeśli Ollama nie uruchamia się automatycznie jako usługa, uruchom ją osobno
+poleceniem `ollama serve`. JetBrains uruchamia agenta automatycznie po dodaniu
+konfiguracji:
+
+```sh
+mkdir -p ~/.jetbrains
+cp config/acp.example.json ~/.jetbrains/acp.json
+```
+
+Polecenie ACP pozostaje na pierwszym planie i komunikuje się przez stdin/stdout;
+nie uruchamiaj go jako interaktywnego czatu. Zastąp ścieżki
+`/absolute/path/to/project` absolutną ścieżką repozytorium. JetBrains uruchamia
+agenta jako proces potomny i pokazuje go w AI Chat.
+
+Pozostałe polecenia lokalne:
+
+```sh
+.venv/bin/python -m trinitite sync-gov
+.venv/bin/python -m trinitite sync-gov --watch --interval 300
+.venv/bin/python -m trinitite search "blackout"
+.venv/bin/python -m trinitite ask "Co zrobić podczas długotrwałego braku prądu?"
+.venv/bin/python -m trinitite report "Przykładowy raport operatora"
+.venv/bin/python -m unittest discover -s tests
+```
+
+Konfiguracja modelu: `TRINITITE_MODEL` (domyślnie `llama3.2:latest`) oraz
+`TRINITITE_OLLAMA_URL` (domyślnie `http://127.0.0.1:11434`). Adres musi wskazywać
+na loopback; adapter odrzuca zdalne adresy i przekierowania poza urządzenie.
+Ścieżka danych konfigurowana jest przez `TRINITITE_DATA_DIR`.
 
 `sync-gov` wykonuje jedną próbę pobrania. `--watch` ponawia ją co 300 sekund
 domyślnie, dopóki proces działa (można uruchomić go w osobnym terminalu).

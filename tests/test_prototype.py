@@ -24,6 +24,29 @@ class PrototypeTests(unittest.TestCase):
             self.assertIn("Prepare a torch", response)
             self.assertNotIn("fake secret", response)
 
+    def test_search_ignores_shared_navigation_and_returns_relevant_heading(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            (root / "blackout.html").write_text(
+                "<nav>blackout powódź ewakuacja</nav>"
+                "<article><h2>Długotrwały blackout</h2>"
+                "<p>Prepare battery lighting.</p></article>",
+                encoding="utf-8",
+            )
+            (root / "flood.html").write_text(
+                "<nav>blackout powódź ewakuacja</nav>"
+                "<article><h2>Powódź</h2><p>Move valuables upstairs.</p></article>",
+                encoding="utf-8",
+            )
+
+            results = LocalKnowledgeBase(root).search(
+                "Jak przygotować się na długotrwały blackout? "
+                "Odpowiedz krótko na podstawie źródeł."
+            )
+
+            self.assertEqual(Path(results[0].source).name, "blackout.html")
+            self.assertEqual(results[0].section, "Długotrwały blackout")
+
     def test_report_is_available_after_reopening_store(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
             database = Path(temporary_directory) / "reports.sqlite3"
