@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f3f5f2">
+    <title>Trinitite — Crisis assistant</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="Trinitite home">
+          <span class="brand-mark" aria-hidden="true">T</span>
+          <span>trinitite<span class="brand-period">.</span></span>
+        </a>
+        <div class="demo-badge"><span></span> UI PREVIEW · SAMPLE DATA</div>
+        <div class="system-state"><span class="state-dot"></span> Local workspace</div>
+        <button class="icon-button" aria-label="Open settings" title="Settings">⚙</button>
+      </header>
+
+      <main>
+        <section class="page-heading">
+          <div>
+            <div class="eyebrow">FIELD OPERATIONS <span>/</span> ASSISTANT</div>
+            <h1>Situation room</h1>
+            <p>Ask the local assistant, review trusted sources, and keep an eye on the map.</p>
+          </div>
+          <div class="offline-pill"><span class="offline-icon">⌁</span> Offline ready</div>
+        </section>
+
+        <section class="workspace" aria-label="Crisis assistant workspace">
+          <section class="panel chat-panel" aria-labelledby="chat-title">
+            <div class="panel-heading">
+              <div class="panel-title">
+                <span class="panel-icon assistant-icon" aria-hidden="true">✳</span>
+                <div>
+                  <h2 id="chat-title">Assistant</h2>
+                  <span class="subheading"><span class="tiny-dot"></span> Local agent</span>
+                </div>
+              </div>
+              <button class="subtle-button" id="new-chat">＋ New chat</button>
+            </div>
+            <div class="conversation" id="conversation" aria-live="polite">
+              <div class="message user-message">
+                <div class="avatar user-avatar">OP</div>
+                <div>
+                  <div class="message-meta">YOU <time>14:32</time></div>
+                  <div class="message-bubble">There’s been a power outage near the community centre. What should we check first?</div>
+                </div>
+              </div>
+              <div class="message assistant-message">
+                <div class="avatar assistant-avatar">✳</div>
+                <div class="answer-content">
+                  <div class="message-meta">TRINITITE <span class="answer-label">GROUNDED ANSWER</span></div>
+                  <p>Start by checking whether anyone is in immediate danger, then confirm the outage area and whether emergency services have been notified. Keep people away from downed power lines and follow the centre’s backup-power procedure.</p>
+                  <div class="citation-row">
+                    <button class="citation" data-article="power">[S1] Power outage guidance <span>↗</span></button>
+                    <button class="citation" data-article="safety">[S2] Electrical safety <span>↗</span></button>
+                  </div>
+                  <div class="answer-note"><span>ⓘ</span> Verify actions against the cited local guidance.</div>
+                </div>
+              </div>
+            </div>
+            <div class="quick-prompts">
+              <button class="prompt-chip" data-prompt="Show the local safety checklist">▤ <span>Safety checklist</span></button>
+              <button class="prompt-chip" data-prompt="Summarize the outage report">↗ <span>Summarize report</span></button>
+            </div>
+            <form class="composer" id="chat-form">
+              <label class="sr-only" for="chat-input">Message the local assistant</label>
+              <textarea id="chat-input" rows="1" placeholder="Describe the situation or ask a question…" required></textarea>
+              <div class="composer-footer">
+                <span><span class="composer-lock">▣</span> Stays on this device</span>
+                <button class="send-button" type="submit">Send <span>↑</span></button>
+              </div>
+            </form>
+          </section>
+
+          <section class="panel map-panel" aria-labelledby="map-title">
+            <div class="panel-heading">
+              <div class="panel-title">
+                <span class="panel-icon map-icon" aria-hidden="true">⌖</span>
+                <div>
+                  <h2 id="map-title">Incident map</h2>
+                  <span class="subheading">Local view <span class="separator">·</span> illustrative preview</span>
+                </div>
+              </div>
+              <button class="icon-button map-expand" title="Expand map" aria-label="Expand map">⛶</button>
+            </div>
+            <div class="map-canvas">
+              <div class="map-grid" aria-hidden="true"></div>
+              <svg class="map-art" viewBox="0 0 640 440" role="img" aria-label="Illustrative street map with an incident marker and community centre">
+                <path class="green-area" d="M0 16h187l12 69-37 43-82-11-80 29zM411 0h229v113l-61 8-47-39-85 20-47-42zM437 337l71-35 132 28v110H421z"/>
+                <path class="water" d="M0 301c92-39 140 35 218 12s110-38 175-12 143 44 247-3v60c-87 55-168-5-246-5s-116 41-198 26S65 350 0 381z"/>
+                <g class="minor-roads">
+                  <path d="M-30 98 670 194"/><path d="M-15 225 660 118"/><path d="M67-20 174 469"/>
+                  <path d="M278-10 325 465"/><path d="M507-30 401 465"/><path d="M-12 366 660 254"/>
+                  <path d="M99 24 575 411"/><path d="M572 12 70 415"/><path d="M23 154 617 360"/>
+                  <path d="M222 13 582 271"/><path d="M17 271 435 20"/>
+                </g>
+                <g class="major-roads">
+                  <path d="M-24 173 667 286"/><path d="M362-20 282 463"/>
+                  <path d="M-22 398 658 59"/>
+                </g>
+                <g class="road-centres">
+                  <path d="M-24 173 667 286"/><path d="M362-20 282 463"/>
+                  <path d="M-22 398 658 59"/>
+                </g>
+                <g class="place-labels">
+                  <text x="84" y="77">PARK MŁYNÓW</text>
+                  <text x="444" y="65">ZIELONE WZGÓRZE</text>
+                  <text x="418" y="326">RIVER DISTRICT</text>
+                  <text x="180" y="256">CENTRUM</text>
+                  <text x="460" y="215">SŁONECZNA</text>
+                </g>
+                <g class="facility-marker" transform="translate(405 196)">
+                  <circle class="facility-halo" r="15"/>
+                  <circle class="facility-core" r="5"/>
+                  <text x="16" y="4">Community centre</text>
+                </g>
+                <g class="incident-marker" transform="translate(329 170)" tabindex="0" role="button" aria-label="Incident: power outage">
+                  <circle class="pulse" r="23"/>
+                  <circle class="incident-pin" r="14"/>
+                  <path d="M1-7-5 1h5l-2 7 8-10H1z" fill="white"/>
+                </g>
+              </svg>
+              <div class="map-zoom-controls"><button aria-label="Zoom in">+</button><button aria-label="Zoom out">−</button></div>
+              <button class="locate-button" aria-label="Center map">◎</button>
+              <div class="map-legend"><span><i class="legend-incident"></i> Incident</span><span><i class="legend-facility"></i> Facility</span></div>
+              <div class="map-scale">Illustrative streets · OSM layer not loaded</div>
+              <div class="map-attribution">OSM attribution appears with real map data</div>
+            </div>
+            <div class="incident-summary">
+              <div class="incident-status"><span></span> ACTIVE INCIDENT</div>
+              <div class="incident-row">
+                <div><strong>Power outage</strong><span>Near Community Centre</span></div>
+                <span class="incident-time">14:28</span>
+              </div>
+              <button class="text-button" id="focus-incident">View incident details <span>→</span></button>
+            </div>
+          </section>
+
+          <aside class="panel sources-panel" aria-labelledby="sources-title">
+            <div class="panel-heading source-heading">
+              <div class="panel-title">
+                <span class="panel-icon source-icon" aria-hidden="true">▤</span>
+                <div>
+                  <h2 id="sources-title">Local library</h2>
+                  <span class="subheading">Sources used in this answer</span>
+                </div>
+              </div>
+              <span class="count-badge">2</span>
+            </div>
+            <div class="source-search">
+              <span aria-hidden="true">⌕</span>
+              <input id="article-filter" type="search" placeholder="Search local articles…" aria-label="Search local articles">
+              <kbd>/</kbd>
+            </div>
+            <div class="source-list" id="source-list">
+              <button class="source-card selected" data-article="power">
+                <span class="source-type">RCB · GUIDANCE</span>
+                <span class="source-title">Power outage: what to do</span>
+                <span class="source-meta">Section 2.1 <span>·</span> Local copy</span>
+                <span class="source-match">MATCHED <span>↗</span></span>
+              </button>
+              <button class="source-card" data-article="safety">
+                <span class="source-type">SAFETY GUIDE</span>
+                <span class="source-title">Electrical hazards and downed lines</span>
+                <span class="source-meta">Section 4 <span>·</span> Local copy</span>
+                <span class="source-match">MATCHED <span>↗</span></span>
+              </button>
+              <button class="source-card extra-source" data-article="shelter">
+                <span class="source-type">RCB · CHECKLIST</span>
+                <span class="source-title">Preparing a temporary shelter</span>
+                <span class="source-meta">Section 1 <span>·</span> Local copy</span>
+                <span class="source-match">LOCAL ARTICLE <span>↗</span></span>
+              </button>
+            </div>
+            <article class="article-preview" id="article-preview">
+              <div class="preview-topline"><span>ARTICLE PREVIEW</span><button aria-label="Open full article">↗</button></div>
+              <h3 id="article-title">Power outage: what to do</h3>
+              <p id="article-excerpt">Check for immediate hazards. Keep clear of damaged electrical equipment and report dangerous situations to the appropriate emergency service.</p>
+              <div class="article-source"><span class="document-icon">▤</span><span><strong id="article-source">Poradnik bezpieczeństwa</strong><small>Downloaded · Available offline</small></span></div>
+            </article>
+            <div class="library-footer"><span class="library-check">✓</span> Articles stored on this device</div>
+          </aside>
+        </section>
+        <footer class="app-footer"><span>TRINITITE <span>·</span> LOCAL CRISIS ASSISTANT</span><span>DEMO UI <i></i> NOT CONNECTED TO AN AGENT</span></footer>
+      </main>
+    </div>
+    <script src="app.js"></script>
+  </body>
+</html>
