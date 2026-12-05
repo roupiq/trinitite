@@ -200,6 +200,19 @@ h2 { margin: 0; font: 700 12px "Manrope", sans-serif; letter-spacing: -.1px; }
   overflow: auto;
 }
 
+.empty-conversation {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  flex: 1;
+  min-height: 210px;
+  color: #78877d;
+  text-align: center;
+}
+.empty-conversation > span { color: #528166; font-size: 24px; }
+.empty-conversation strong { margin-top: 9px; color: #506056; font-size: 12px; }
+.empty-conversation p { max-width: 230px; margin: 6px 0; font-size: 10px; line-height: 1.5; }
+
 .message { display: grid; grid-template-columns: 27px minmax(0, 1fr); gap: 9px; }
 .avatar {
   display: grid;
@@ -419,6 +432,7 @@ h2 { margin: 0; font: 700 12px "Manrope", sans-serif; letter-spacing: -.1px; }
 .source-search input::placeholder { color: #a2aaa4; }
 kbd { padding: 2px 4px; border: 1px solid #e8ebe6; border-radius: 3px; color: #9ba59d; font: 9px "DM Mono", monospace; }
 .source-list { display: grid; gap: 7px; padding: 0 11px; }
+.source-empty { margin: 4px 2px; color: #8b968e; font-size: 9px; line-height: 1.5; }
 .source-card {
   position: relative;
   display: block;

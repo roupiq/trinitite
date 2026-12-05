@@ -68,6 +68,26 @@ python3 -m venv .venv
 ollama pull llama3.2:latest
 ```
 
+### Lokalny interfejs WWW (prototyp)
+
+Uruchom interfejs wraz z lokalnym serwerem wyszukiwania:
+
+```sh
+python3 -m trinitite.ui_server
+```
+
+Otwórz `http://127.0.0.1:8000`. Serwer udostępnia pliki z `ui/` i lokalne
+wyszukiwanie w `data/govpl/`; można wskazać inny katalog przez
+`TRINITITE_DATA_DIR` lub opcję `--data-dir`. Serwer nasłuchuje wyłącznie na
+loopback, a interfejs i API nie wymagają Internetu.
+
+To połączenie jest działającym szkieletem, nie integracją z LLM: czat zwraca
+pasujące fragmenty lokalnych plików `.txt`, `.md`, `.html` i `.htm`, a panel
+źródeł pozwala je przeglądać. Mapa w UI pozostaje ilustracją, nie mapą OSM.
+API (`POST /api/chat`, `GET /api/articles?query=...` i `GET /api/health`)
+może później zostać podłączone do agenta; endpoint stanu zgłasza jawnie, że LLM
+nie jest podłączony.
+
 Jeśli Ollama nie uruchamia się automatycznie jako usługa, uruchom ją osobno
 poleceniem `ollama serve`. JetBrains uruchamia agenta automatycznie po dodaniu
 konfiguracji:

@@ -1,24 +1,3 @@
-const articles = {
-  power: {
-    title: "Power outage: what to do",
-    excerpt:
-      "Check for immediate hazards. Keep clear of damaged electrical equipment and report dangerous situations to the appropriate emergency service.",
-    source: "Poradnik bezpieczeństwa",
-  },
-  safety: {
-    title: "Electrical hazards and downed lines",
-    excerpt:
-      "Never approach a fallen power line. Keep others away from the area and contact emergency services or the utility operator.",
-    source: "RCB · Bezpieczeństwo",
-  },
-  shelter: {
-    title: "Preparing a temporary shelter",
-    excerpt:
-      "Check exits, lighting, access to drinking water, and the needs of people requiring assistance before opening a temporary shelter.",
-    source: "Poradnik bezpieczeństwa",
-  },
-};
-
 const conversation = document.querySelector("#conversation");
 const input = document.querySelector("#chat-input");
 const form = document.querySelector("#chat-form");
@@ -27,29 +6,77 @@ const filter = document.querySelector("#article-filter");
 const articleTitle = document.querySelector("#article-title");
 const articleExcerpt = document.querySelector("#article-excerpt");
 const articleSource = document.querySelector("#article-source");
+const sourceCount = document.querySelector("#source-count");
+const backendStatus = document.querySelector("#backend-status");
+let articles = [];
+let searchTimer;
 
-function showArticle(id) {
-  const article = articles[id];
-  if (!article) return;
-  articleTitle.textContent = article.title;
-  articleExcerpt.textContent = article.excerpt;
+async function requestJson(path, options) {
+  const response = await fetch(path, options);
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+  return payload;
+}
+
+function showArticle(article) {
+  articleTitle.textContent = article.section || article.title;
+  articleExcerpt.textContent = article.text;
   articleSource.textContent = article.source;
-  document.querySelectorAll(".source-card").forEach((card) => {
-    card.classList.toggle("selected", card.dataset.article === id);
+  sourceList.querySelectorAll(".source-card").forEach((card) => {
+    card.classList.toggle("selected", card.dataset.article === article.id);
   });
 }
 
-function appendMessage(role, text) {
+function renderArticles(matches) {
+  articles = matches;
+  sourceList.replaceChildren();
+  sourceCount.textContent = String(matches.length);
+  if (!matches.length) {
+    const empty = document.createElement("p");
+    empty.className = "source-empty";
+    empty.textContent = filter.value.trim()
+      ? "No matching local articles."
+      : "Search results will appear here after you ask a question.";
+    sourceList.append(empty);
+    return;
+  }
+
+  for (const article of matches) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "source-card";
+    card.dataset.article = article.id;
+
+    const type = document.createElement("span");
+    type.className = "source-type";
+    type.textContent = "LOCAL FILE";
+    const title = document.createElement("span");
+    title.className = "source-title";
+    title.textContent = article.section || article.title;
+    const meta = document.createElement("span");
+    meta.className = "source-meta";
+    meta.textContent = article.source;
+    const matched = document.createElement("span");
+    matched.className = "source-match";
+    matched.textContent = "MATCHED LOCAL PASSAGE ↗";
+    card.append(type, title, meta, matched);
+    card.addEventListener("click", () => showArticle(article));
+    sourceList.append(card);
+  }
+  showArticle(matches[0]);
+}
+
+function appendMessage(role, text, matches = []) {
   const message = document.createElement("div");
   message.className = `message ${role === "user" ? "user-message" : "assistant-message"}`;
   const avatar = document.createElement("div");
   avatar.className = `avatar ${role === "user" ? "user-avatar" : "assistant-avatar"}`;
-  avatar.textContent = role === "user" ? "OP" : "✳";
+  avatar.textContent = role === "user" ? "OP" : "⌕";
 
   const content = document.createElement("div");
   const meta = document.createElement("div");
   meta.className = "message-meta";
-  meta.textContent = role === "user" ? "YOU · NOW" : "DEMO RESPONSE · NOT FROM AGENT";
+  meta.textContent = role === "user" ? "YOU · NOW" : "LOCAL SEARCH · NOT AN LLM ANSWER";
   content.append(meta);
 
   const body = document.createElement(role === "user" ? "div" : "p");
@@ -57,10 +84,23 @@ function appendMessage(role, text) {
   body.textContent = text;
   content.append(body);
 
+  if (role === "assistant" && matches.length) {
+    const citations = document.createElement("div");
+    citations.className = "citation-row";
+    matches.forEach((article, index) => {
+      const citation = document.createElement("button");
+      citation.type = "button";
+      citation.className = "citation";
+      citation.textContent = `[S${index + 1}] ${article.section || article.title} ↗`;
+      citation.addEventListener("click", () => showArticle(article));
+      citations.append(citation);
+    });
+    content.append(citations);
+  }
   if (role === "assistant") {
     const note = document.createElement("div");
     note.className = "answer-note";
-    note.textContent = "ⓘ This UI preview is not connected to the agent; no advice was generated.";
+    note.textContent = "ⓘ Search excerpts only. Connect an LLM agent for a generated answer.";
     content.append(note);
   }
   message.append(avatar, content);
@@ -68,21 +108,34 @@ function appendMessage(role, text) {
   conversation.scrollTop = conversation.scrollHeight;
 }
 
-form.addEventListener("submit", (event) => {
+async function searchArticles(query) {
+  const params = new URLSearchParams({ query });
+  const response = await requestJson(`/api/articles?${params}`);
+  renderArticles(response.articles);
+}
+
+form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const text = input.value.trim();
   if (!text) return;
   appendMessage("user", text);
-  appendMessage(
-    "assistant",
-    "This is a visual prototype. Connect this chat to the local agent backend to receive a grounded answer with matching local sources.",
-  );
   input.value = "";
-  input.focus();
-});
-
-document.querySelectorAll(".source-card, .citation").forEach((button) => {
-  button.addEventListener("click", () => showArticle(button.dataset.article));
+  const sendButton = form.querySelector(".send-button");
+  sendButton.disabled = true;
+  try {
+    const response = await requestJson("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: text }),
+    });
+    renderArticles(response.articles);
+    appendMessage("assistant", response.answer, response.articles);
+  } catch (error) {
+    appendMessage("assistant", `Local backend error: ${error.message}`);
+  } finally {
+    sendButton.disabled = false;
+    input.focus();
+  }
 });
 
 document.querySelectorAll(".prompt-chip").forEach((button) => {
@@ -94,16 +147,32 @@ document.querySelectorAll(".prompt-chip").forEach((button) => {
 
 document.querySelector("#new-chat").addEventListener("click", () => {
   conversation.replaceChildren();
+  const empty = document.createElement("div");
+  empty.className = "empty-conversation";
+  const icon = document.createElement("span");
+  icon.textContent = "✳";
+  const heading = document.createElement("strong");
+  heading.textContent = "Search your local knowledge";
+  const description = document.createElement("p");
+  description.textContent = "Ask a question to find matching passages in files stored on this device.";
+  empty.append(icon, heading, description);
+  conversation.append(empty);
   input.focus();
 });
 
 filter.addEventListener("input", () => {
-  const query = filter.value.trim().toLocaleLowerCase();
-  const cards = [...document.querySelectorAll(".source-card")];
-  sourceList.classList.toggle("show-all", query.length > 0);
-  cards.forEach((card) => {
-    card.hidden = !card.textContent.toLocaleLowerCase().includes(query);
-  });
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    const query = filter.value.trim();
+    if (!query) {
+      renderArticles([]);
+      return;
+    }
+    searchArticles(query).catch((error) => {
+      renderArticles([]);
+      backendStatus.textContent = `Search failed: ${error.message}`;
+    });
+  }, 180);
 });
 
 document.querySelector("#focus-incident").addEventListener("click", () => {
@@ -111,8 +180,7 @@ document.querySelector("#focus-incident").addEventListener("click", () => {
 });
 
 document.querySelector(".incident-marker").addEventListener("click", () => {
-  const summary = document.querySelector(".incident-row");
-  summary.classList.toggle("incident-highlight");
+  document.querySelector(".incident-row").classList.toggle("incident-highlight");
 });
 
 document.querySelectorAll(".map-zoom-controls button").forEach((button) => {
@@ -124,3 +192,13 @@ document.querySelectorAll(".map-zoom-controls button").forEach((button) => {
     map.style.transform = `scale(${next})`;
   });
 });
+
+requestJson("/api/health")
+  .then((health) => {
+    backendStatus.textContent = health.llm_connected
+      ? "Local agent connected"
+      : "Local search connected · no LLM";
+  })
+  .catch(() => {
+    backendStatus.textContent = "Local backend unavailable";
+  });

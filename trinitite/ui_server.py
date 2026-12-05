@@ -1,0 +1,200 @@
+"""Serve the local UI and expose local-knowledge search over HTTP."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+from trinitite.knowledge import LocalKnowledgeBase, SearchResult
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_UI_DIRECTORY = ROOT / "ui"
+MAX_REQUEST_BYTES = 16_384
+MAX_QUERY_LENGTH = 500
+
+
+def _serialize_result(result: SearchResult, knowledge: LocalKnowledgeBase) -> dict[str, str]:
+    source_path = Path(result.source).resolve()
+    try:
+        article_id = source_path.relative_to(knowledge.directory.resolve()).as_posix()
+    except ValueError as error:
+        raise ValueError("Search result is outside the local knowledge directory.") from error
+    return {
+        "id": article_id,
+        "title": source_path.name,
+        "source": source_path.name,
+        "section": result.section,
+        "text": result.text,
+    }
+
+
+def _json_bytes(payload: dict[str, Any]) -> bytes:
+    return json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+
+def make_server(
+    *,
+    data_directory: Path,
+    ui_directory: Path = DEFAULT_UI_DIRECTORY,
+    port: int = 8000,
+) -> ThreadingHTTPServer:
+    """Create a loopback-only server for the UI and local search API."""
+    data_directory = data_directory.resolve()
+    ui_directory = ui_directory.resolve()
+    if not ui_directory.is_dir():
+        raise FileNotFoundError(f"UI directory does not exist: {ui_directory}")
+
+    knowledge = LocalKnowledgeBase(data_directory)
+
+    class RequestHandler(SimpleHTTPRequestHandler):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, directory=str(ui_directory), **kwargs)
+
+        def _has_loopback_host(self) -> bool:
+            host_header = self.headers.get("Host", "")
+            try:
+                parsed_host = urlsplit(f"//{host_header}")
+                port = parsed_host.port
+            except ValueError:
+                return False
+            return parsed_host.hostname in {"127.0.0.1", "localhost"} and port in {
+                None,
+                self.server.server_port,
+            }
+
+        def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+            body = _json_bytes(payload)
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _search_results(self, query: str) -> list[dict[str, str]]:
+            if not query.strip():
+                return []
+            if len(query) > MAX_QUERY_LENGTH:
+                raise ValueError(f"Search query must be at most {MAX_QUERY_LENGTH} characters.")
+            return [
+                _serialize_result(result, knowledge)
+                for result in knowledge.search(query)
+            ]
+
+        def do_GET(self) -> None:
+            if not self._has_loopback_host():
+                self._send_json(403, {"error": "Only loopback hostnames are allowed."})
+                return
+            parsed = urlsplit(self.path)
+            if parsed.path == "/api/health":
+                self._send_json(
+                    200,
+                    {
+                        "status": "ok",
+                        "mode": "local-search",
+                        "llm_connected": False,
+                        "offline": True,
+                    },
+                )
+                return
+            if parsed.path == "/api/articles":
+                query = parse_qs(parsed.query).get("query", [""])[0]
+                try:
+                    results = self._search_results(query)
+                except ValueError as error:
+                    self._send_json(400, {"error": str(error)})
+                    return
+                self._send_json(200, {"query": query, "articles": results})
+                return
+            if parsed.path.startswith("/api/"):
+                self._send_json(404, {"error": "API endpoint not found."})
+                return
+            super().do_GET()
+
+        def do_POST(self) -> None:
+            if not self._has_loopback_host():
+                self._send_json(403, {"error": "Only loopback hostnames are allowed."})
+                return
+            if urlsplit(self.path).path != "/api/chat":
+                self._send_json(404, {"error": "API endpoint not found."})
+                return
+            content_length = self.headers.get("Content-Length")
+            if content_length is None:
+                self._send_json(411, {"error": "Content-Length is required."})
+                return
+            try:
+                size = int(content_length)
+            except ValueError:
+                self._send_json(400, {"error": "Invalid Content-Length."})
+                return
+            if size < 0 or size > MAX_REQUEST_BYTES:
+                self._send_json(413, {"error": "Request body is too large."})
+                return
+            try:
+                payload = json.loads(self.rfile.read(size))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                self._send_json(400, {"error": "Request body must be valid JSON."})
+                return
+            if not isinstance(payload, dict) or not isinstance(payload.get("message"), str):
+                self._send_json(400, {"error": "A text 'message' field is required."})
+                return
+            query = payload["message"].strip()
+            if not query:
+                self._send_json(400, {"error": "Message must not be empty."})
+                return
+            try:
+                results = self._search_results(query)
+            except ValueError as error:
+                self._send_json(400, {"error": str(error)})
+                return
+            self._send_json(
+                200,
+                {
+                    "mode": "local-search",
+                    "answer": (
+                        f"Found {len(results)} matching passages in local files."
+                        if results
+                        else "No matching passages were found in local files."
+                    ),
+                    "articles": results,
+                },
+            )
+
+    class LoopbackHTTPServer(ThreadingHTTPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+
+    return LoopbackHTTPServer(("127.0.0.1", port), RequestHandler)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run the local Trinitite UI.")
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument(
+        "--data-dir",
+        type=Path,
+        default=Path(os.environ.get("TRINITITE_DATA_DIR", ROOT / "data" / "govpl")),
+        help="Directory containing local knowledge files.",
+    )
+    args = parser.parse_args(argv)
+    if not 0 <= args.port <= 65535:
+        parser.error("--port must be between 0 and 65535")
+
+    server = make_server(data_directory=args.data_dir, port=args.port)
+    print(f"Trinitite UI listening at http://127.0.0.1:{server.server_port}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopping Trinitite UI.")
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -14,8 +14,8 @@
           <span class="brand-mark" aria-hidden="true">T</span>
           <span>trinitite<span class="brand-period">.</span></span>
         </a>
-        <div class="demo-badge"><span></span> UI PREVIEW · SAMPLE DATA</div>
-        <div class="system-state"><span class="state-dot"></span> Local workspace</div>
+        <div class="demo-badge"><span></span> LOCAL SEARCH · NO LLM</div>
+        <div class="system-state"><span class="state-dot"></span> Local backend</div>
         <button class="icon-button" aria-label="Open settings" title="Settings">⚙</button>
       </header>
 
@@ -36,30 +36,16 @@
                 <span class="panel-icon assistant-icon" aria-hidden="true">✳</span>
                 <div>
                   <h2 id="chat-title">Assistant</h2>
-                  <span class="subheading"><span class="tiny-dot"></span> Local agent</span>
+                  <span class="subheading"><span class="tiny-dot"></span> Local search</span>
                 </div>
               </div>
               <button class="subtle-button" id="new-chat">＋ New chat</button>
             </div>
             <div class="conversation" id="conversation" aria-live="polite">
-              <div class="message user-message">
-                <div class="avatar user-avatar">OP</div>
-                <div>
-                  <div class="message-meta">YOU <time>14:32</time></div>
-                  <div class="message-bubble">There’s been a power outage near the community centre. What should we check first?</div>
-                </div>
-              </div>
-              <div class="message assistant-message">
-                <div class="avatar assistant-avatar">✳</div>
-                <div class="answer-content">
-                  <div class="message-meta">TRINITITE <span class="answer-label">GROUNDED ANSWER</span></div>
-                  <p>Start by checking whether anyone is in immediate danger, then confirm the outage area and whether emergency services have been notified. Keep people away from downed power lines and follow the centre’s backup-power procedure.</p>
-                  <div class="citation-row">
-                    <button class="citation" data-article="power">[S1] Power outage guidance <span>↗</span></button>
-                    <button class="citation" data-article="safety">[S2] Electrical safety <span>↗</span></button>
-                  </div>
-                  <div class="answer-note"><span>ⓘ</span> Verify actions against the cited local guidance.</div>
-                </div>
+              <div class="empty-conversation">
+                <span>✳</span>
+                <strong>Search your local knowledge</strong>
+                <p>Ask a question to find matching passages in files stored on this device.</p>
               </div>
             </div>
             <div class="quick-prompts">
@@ -131,12 +117,12 @@
               <div class="map-attribution">OSM attribution appears with real map data</div>
             </div>
             <div class="incident-summary">
-              <div class="incident-status"><span></span> ACTIVE INCIDENT</div>
+              <div class="incident-status"><span></span> SAMPLE INCIDENT</div>
               <div class="incident-row">
                 <div><strong>Power outage</strong><span>Near Community Centre</span></div>
                 <span class="incident-time">14:28</span>
               </div>
-              <button class="text-button" id="focus-incident">View incident details <span>→</span></button>
+              <button class="text-button" id="focus-incident">View sample marker <span>→</span></button>
             </div>
           </section>
 
@@ -146,10 +132,10 @@
                 <span class="panel-icon source-icon" aria-hidden="true">▤</span>
                 <div>
                   <h2 id="sources-title">Local library</h2>
-                  <span class="subheading">Sources used in this answer</span>
+                  <span class="subheading">Matches from local files</span>
                 </div>
               </div>
-              <span class="count-badge">2</span>
+              <span class="count-badge" id="source-count">0</span>
             </div>
             <div class="source-search">
               <span aria-hidden="true">⌕</span>
@@ -157,35 +143,18 @@
               <kbd>/</kbd>
             </div>
             <div class="source-list" id="source-list">
-              <button class="source-card selected" data-article="power">
-                <span class="source-type">RCB · GUIDANCE</span>
-                <span class="source-title">Power outage: what to do</span>
-                <span class="source-meta">Section 2.1 <span>·</span> Local copy</span>
-                <span class="source-match">MATCHED <span>↗</span></span>
-              </button>
-              <button class="source-card" data-article="safety">
-                <span class="source-type">SAFETY GUIDE</span>
-                <span class="source-title">Electrical hazards and downed lines</span>
-                <span class="source-meta">Section 4 <span>·</span> Local copy</span>
-                <span class="source-match">MATCHED <span>↗</span></span>
-              </button>
-              <button class="source-card extra-source" data-article="shelter">
-                <span class="source-type">RCB · CHECKLIST</span>
-                <span class="source-title">Preparing a temporary shelter</span>
-                <span class="source-meta">Section 1 <span>·</span> Local copy</span>
-                <span class="source-match">LOCAL ARTICLE <span>↗</span></span>
-              </button>
+              <p class="source-empty">Search results will appear here after you ask a question.</p>
             </div>
             <article class="article-preview" id="article-preview">
               <div class="preview-topline"><span>ARTICLE PREVIEW</span><button aria-label="Open full article">↗</button></div>
-              <h3 id="article-title">Power outage: what to do</h3>
-              <p id="article-excerpt">Check for immediate hazards. Keep clear of damaged electrical equipment and report dangerous situations to the appropriate emergency service.</p>
-              <div class="article-source"><span class="document-icon">▤</span><span><strong id="article-source">Poradnik bezpieczeństwa</strong><small>Downloaded · Available offline</small></span></div>
+              <h3 id="article-title">No article selected</h3>
+              <p id="article-excerpt">Choose a search result to inspect the passage returned by local search.</p>
+              <div class="article-source"><span class="document-icon">▤</span><span><strong id="article-source">Local file</strong><small>Shown as a text excerpt</small></span></div>
             </article>
             <div class="library-footer"><span class="library-check">✓</span> Articles stored on this device</div>
           </aside>
         </section>
-        <footer class="app-footer"><span>TRINITITE <span>·</span> LOCAL CRISIS ASSISTANT</span><span>DEMO UI <i></i> NOT CONNECTED TO AN AGENT</span></footer>
+        <footer class="app-footer"><span>TRINITITE <span>·</span> LOCAL CRISIS ASSISTANT</span><span id="backend-status">Checking local backend…</span></footer>
       </main>
     </div>
     <script src="app.js"></script>
