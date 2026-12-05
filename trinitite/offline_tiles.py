@@ -23,6 +23,7 @@ DEFAULT_OUTPUT = ROOT / "data" / "osm" / "warsaw.mbtiles"
 TILE_SIZE = 256
 MAX_MERCATOR_LAT = 85.05112878
 BACKGROUND = (244, 242, 237)
+Point = tuple[float, float]
 FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 ROAD_ORDER = {
     "motorway": 0,
@@ -562,6 +563,107 @@ def _road_style(tags: dict[str, str], zoom: int) -> tuple[tuple[int, int, int], 
     return casing, fill, max(0.75, width)
 
 
+def _polyline_length(points: list[Point]) -> float:
+    return sum(
+        math.hypot(end[0] - start[0], end[1] - start[1])
+        for start, end in zip(points, points[1:])
+    )
+
+
+def _point_and_angle_at_distance(
+    points: list[Point], distance: float
+) -> tuple[Point, float]:
+    remaining = distance
+    last_angle = 0.0
+    for start, end in zip(points, points[1:]):
+        dx = end[0] - start[0]
+        dy = end[1] - start[1]
+        segment_length = math.hypot(dx, dy)
+        if segment_length == 0:
+            continue
+        last_angle = math.atan2(dy, dx)
+        if remaining <= segment_length:
+            fraction = remaining / segment_length
+            return (start[0] + dx * fraction, start[1] + dy * fraction), last_angle
+        remaining -= segment_length
+    return points[-1], last_angle
+
+
+def _path_label_layout(
+    name: str,
+    points: list[Point],
+    font: ImageFont.FreeTypeFont,
+    draw: ImageDraw.ImageDraw,
+) -> tuple[Point, tuple[float, float, float, float], float, int, int] | None:
+    path = points[:]
+    if len(path) < 2:
+        return None
+    if path[-1][0] < path[0][0] or (
+        path[-1][0] == path[0][0] and path[-1][1] < path[0][1]
+    ):
+        path.reverse()
+
+    text_width = draw.textlength(name, font=font)
+    path_length = _polyline_length(path)
+    if text_width > 160 or text_width + 8 > path_length:
+        return None
+
+    center, angle = _point_and_angle_at_distance(path, path_length / 2)
+    angle_degrees = math.degrees(angle)
+    if angle_degrees > 90:
+        angle_degrees -= 180
+    elif angle_degrees < -90:
+        angle_degrees += 180
+
+    text_box = draw.textbbox((0, 0), name, font=font, anchor="mm", stroke_width=2)
+    width = math.ceil(max(text_width, text_box[2] - text_box[0])) + 8
+    height = text_box[3] - text_box[1] + 8
+    radians = math.radians(angle_degrees)
+    rotated_width = math.ceil(
+        width * abs(math.cos(radians)) + height * abs(math.sin(radians))
+    )
+    rotated_height = math.ceil(
+        width * abs(math.sin(radians)) + height * abs(math.cos(radians))
+    )
+    bounds = (
+        center[0] - rotated_width / 2,
+        center[1] - rotated_height / 2,
+        center[0] + rotated_width / 2,
+        center[1] + rotated_height / 2,
+    )
+    return center, bounds, angle_degrees, width, height
+
+
+def _draw_path_label(
+    image: Image.Image,
+    name: str,
+    layout: tuple[Point, tuple[float, float, float, float], float, int, int],
+    font: ImageFont.FreeTypeFont,
+    color: tuple[int, int, int],
+) -> None:
+    center, _, angle, width, height = layout
+    label = Image.new("RGBA", (width, height))
+    ImageDraw.Draw(label).text(
+        (width / 2, height / 2),
+        name,
+        font=font,
+        fill=color,
+        anchor="mm",
+        stroke_width=2,
+        stroke_fill=BACKGROUND,
+    )
+    rotated = label.rotate(
+        -angle,
+        resample=Image.Resampling.BICUBIC,
+        expand=True,
+    )
+    image.paste(
+        rotated,
+        (round(center[0] - rotated.width / 2), round(center[1] - rotated.height / 2)),
+        rotated,
+    )
+
+
 def _draw_tile(
     rows: list[tuple[str, str, str, str]],
     zoom: int,
@@ -574,7 +676,9 @@ def _draw_tile(
     polygon_rows: list[tuple[str, dict[str, str], Any]] = []
     line_rows: list[tuple[str, dict[str, str], Any]] = []
     point_rows: list[tuple[dict[str, str], list[float]]] = []
-    labels: list[tuple[int, str, tuple[float, float], tuple[int, int, int]]] = []
+    labels: list[
+        tuple[int, str, Point, tuple[int, int, int], list[Point] | None, int]
+    ] = []
     for kind, encoded_tags, geometry_type, encoded_geometry in rows:
         tags = json.loads(encoded_tags)
         geometry = json.loads(encoded_geometry)
@@ -611,7 +715,16 @@ def _draw_tile(
             coordinates = rings[0]["coordinates"]
             midpoint = coordinates[len(coordinates) // 2]
             mx, my = _tile_xy(midpoint[1], midpoint[0], zoom)
-            labels.append((2, name, (mx - tile_x * TILE_SIZE, my - tile_y * TILE_SIZE), (83, 112, 91)))
+            labels.append(
+                (
+                    2,
+                    name,
+                    (mx - tile_x * TILE_SIZE, my - tile_y * TILE_SIZE),
+                    (83, 112, 91),
+                    None,
+                    12,
+                )
+            )
 
     def line_order(row: tuple[str, dict[str, str], Any]) -> tuple[int, int]:
         kind, tags, _ = row
@@ -622,10 +735,12 @@ def _draw_tile(
 
     for kind, tags, paths in sorted(line_rows, key=line_order):
         highway = tags.get("highway", "")
+        label_paths: list[list[Point]] = []
         for path in paths:
             points = local_points(path)
             if len(points) < 2:
                 continue
+            label_paths.append(points)
             if kind == "road":
                 casing, fill, width = _road_style(tags, zoom)
                 draw.line(points, fill=casing, width=max(1, round(width + 2)), joint="curve")
@@ -638,7 +753,7 @@ def _draw_tile(
             elif kind == "boundary":
                 draw.line(points, fill=(180, 151, 129), width=1)
         name = _label_text(tags)
-        if not name or not paths:
+        if not name or not label_paths:
             continue
         if kind == "road":
             min_label_zoom = ROAD_ZOOM.get(
@@ -656,11 +771,12 @@ def _draw_tile(
             min_label_zoom, priority, color = 13, 1, (113, 100, 91)
         if zoom < min_label_zoom:
             continue
-        path = paths[0]
-        midpoint = path[len(path) // 2]
-        mx, my = _tile_xy(midpoint[1], midpoint[0], zoom)
+        label_path = max(label_paths, key=_polyline_length)
+        point, _ = _point_and_angle_at_distance(
+            label_path, _polyline_length(label_path) / 2
+        )
         labels.append(
-            (priority, name, (mx - tile_x * TILE_SIZE, my - tile_y * TILE_SIZE), color)
+            (priority, name, point, color, label_path, min_label_zoom)
         )
 
     for tags, coordinate in point_rows:
@@ -684,17 +800,33 @@ def _draw_tile(
         )
         name = _label_text(tags)
         if name:
-            labels.append((priority, name, point, color))
+            label_min_zoom = _point_min_zoom("place", tags) if place else 17
+            labels.append(
+                (priority, name, point, color, None, label_min_zoom)
+            )
 
     occupied: list[tuple[float, float, float, float]] = []
     placed_names: dict[str, list[tuple[float, float, float]]] = {}
-    for priority, name, point, color in sorted(labels, key=lambda label: label[0]):
+    for priority, name, point, color, path, min_label_zoom in sorted(
+        labels, key=lambda label: label[0]
+    ):
         if not (0 <= point[0] < TILE_SIZE and 0 <= point[1] < TILE_SIZE):
             continue
-        if priority >= 4 and zoom < 17:
+        if zoom < min_label_zoom:
             continue
-        box = draw.textbbox((point[0], point[1]), name, font=font, anchor="mm")
-        left, top, right, bottom = box
+        path_layout = (
+            _path_label_layout(name, path, font, draw)
+            if path is not None
+            else None
+        )
+        if path is not None and path_layout is None:
+            continue
+        if path_layout is None:
+            left, top, right, bottom = draw.textbbox(
+                (point[0], point[1]), name, font=font, anchor="mm"
+            )
+        else:
+            point, (left, top, right, bottom), _, _, _ = path_layout
         if (
             right - left > 160
             or left < 0
@@ -721,15 +853,18 @@ def _draw_tile(
             for other in occupied
         ):
             continue
-        draw.text(
-            point,
-            name,
-            font=font,
-            fill=color,
-            anchor="mm",
-            stroke_width=2,
-            stroke_fill=BACKGROUND,
-        )
+        if path_layout is not None:
+            _draw_path_label(image, name, path_layout, font, color)
+        else:
+            draw.text(
+                point,
+                name,
+                font=font,
+                fill=color,
+                anchor="mm",
+                stroke_width=2,
+                stroke_fill=BACKGROUND,
+            )
         occupied.append(candidate)
         placed_names.setdefault(normalized_name, []).append(
             (point[0], point[1], repeat_distance)

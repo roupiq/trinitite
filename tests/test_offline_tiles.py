@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 import tempfile
 import unittest
@@ -17,6 +18,7 @@ from trinitite.offline_tiles import (
     build_tiles,
     crop_tiles,
 )
+from trinitite import offline_tiles
 
 
 class OfflineTileTests(unittest.TestCase):
@@ -107,6 +109,48 @@ class OfflineTileTests(unittest.TestCase):
             )
 
         self.assertEqual(drawn_labels, ["Repeated place"])
+
+    def test_street_name_label_follows_road_direction(self):
+        zoom = 16
+        center = [52.23, 21.02]
+        pixel_x, pixel_y = _tile_xy(center[1], center[0], zoom)
+        tile_x, tile_y = int(pixel_x // 256), int(pixel_y // 256)
+        local_path = [(40, 140), (120, 80), (200, 140)]
+        world_path = [
+            (tile_x * 256 + x, tile_y * 256 + y) for x, y in local_path
+        ]
+        scale = 256 * (2**zoom)
+        coordinates = []
+        for x, y in world_path:
+            lon = x / scale * 360 - 180
+            lat = math.degrees(
+                math.atan(math.sinh(math.pi * (1 - 2 * y / scale)))
+            )
+            coordinates.append([lat, lon])
+        rows = [
+            (
+                "road",
+                json.dumps({"highway": "residential", "name": "Curved Street"}),
+                "line",
+                json.dumps([coordinates]),
+            )
+        ]
+
+        with patch(
+            "trinitite.offline_tiles._draw_path_label",
+            wraps=offline_tiles._draw_path_label,
+        ) as draw_label:
+            _draw_tile(
+                rows,
+                zoom,
+                tile_x,
+                tile_y,
+                ImageFont.load_default(size=11),
+            )
+
+        self.assertEqual(draw_label.call_count, 1)
+        angle = draw_label.call_args.args[2][2]
+        self.assertGreater(abs(angle), 20)
 
     def test_poi_labels_are_hidden_until_zoom_seventeen(self):
         tags = json.dumps({"name": "Local cafe", "amenity": "cafe"})
