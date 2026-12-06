@@ -2,6 +2,12 @@
 
 **Repozytorium z kodem źródłowym:** https://github.com/roupiq/trinitite
 
+![Zdjęcie próbek trinititu](docs/trinitite.jpg)
+
+*Próbki trinititu. Fot. [Shaddack](https://commons.wikimedia.org/wiki/User:Shaddack),
+[Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Trinitite-pieces2.jpg),
+[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).*
+
 Podczas kryzysu dostęp do sieci i rozproszonych instrukcji może być ograniczony.
 Trinitite to lokalny asystent kryzysowy, który przeszukuje przygotowane wcześniej
 materiały, pokazuje cytowane źródła i udostępnia mapę oraz planowanie tras dla
