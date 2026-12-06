@@ -147,6 +147,12 @@ def make_server(
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, directory=str(ui_directory), **kwargs)
 
+        def end_headers(self) -> None:
+            parsed = urlsplit(self.path)
+            if parsed.path.startswith("/api/") is False:
+                self.send_header("Cache-Control", "no-store")
+            super().end_headers()
+
         def _has_loopback_host(self) -> bool:
             host_header = self.headers.get("Host", "")
             try:

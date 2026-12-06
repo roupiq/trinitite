@@ -1,0 +1,581 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Interaktywna prezentacja Trinitite — lokalnego asystenta kryzysowego działającego offline.">
+  <title>Trinitite — pomoc, która zostaje offline</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #edf4ef;
+      --muted: #a7bbb0;
+      --green: #83d6ae;
+      --lime: #d3eb91;
+      --surface: #14251f;
+      --line: #315044;
+      --night: #0c1713;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      overflow-x: hidden;
+      background: var(--night);
+      color: var(--ink);
+      font: 24px/1.45 "Segoe UI", system-ui, sans-serif;
+    }
+
+    button { font: inherit; }
+
+    .progress {
+      position: fixed;
+      z-index: 3;
+      inset: 0 0 auto;
+      height: 4px;
+      background: #20342b;
+    }
+
+    .progress span {
+      display: block;
+      width: 12.5%;
+      height: 100%;
+      background: linear-gradient(90deg, var(--green), var(--lime));
+      transition: width 180ms ease;
+    }
+
+    .eyebrow {
+      color: var(--muted);
+      font-size: 2rem;
+      font-weight: 700;
+      letter-spacing: .1em;
+      text-transform: uppercase;
+    }
+
+    main { min-height: 100svh; }
+
+    .slide {
+      min-height: 100svh;
+      padding: 72px clamp(36px, 6vw, 112px);
+      align-items: center;
+      justify-items: center;
+      background:
+        radial-gradient(ellipse at 82% 18%, rgb(44 109 78 / 22%), transparent 34rem),
+        var(--night);
+    }
+
+    .slide[hidden] { display: none; }
+    .slide:not([hidden]) { display: grid; }
+
+    .content {
+      width: min(100%, 1600px);
+      margin: 0 auto;
+    }
+
+    .hero,
+    .split {
+      display: grid;
+      align-items: center;
+      gap: clamp(26px, 5vw, 72px);
+    }
+
+    .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .split { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); }
+    h1, h2, h3, p { margin-top: 0; }
+
+    h1, h2 {
+      max-width: 1200px;
+      margin-bottom: 26px;
+      font-size: clamp(3.5rem, 7vw, 8rem);
+      line-height: 1;
+      letter-spacing: -.055em;
+    }
+
+    h2 { font-size: clamp(3rem, 5.8vw, 6.8rem); }
+
+    h3 {
+      margin-bottom: 9px;
+      font-size: 1.8rem;
+      line-height: 1.2;
+      letter-spacing: -.02em;
+    }
+
+    p { color: var(--muted); }
+
+    .lead {
+      max-width: 1000px;
+      margin-bottom: 32px;
+      font-size: clamp(1.8rem, 2.2vw, 2.8rem);
+    }
+
+    .eyebrow { margin-bottom: 22px; color: var(--green); }
+
+    figure {
+      margin: 0;
+      overflow: hidden;
+      border: 1px solid #476756;
+      border-radius: 18px;
+      background: #eef2ed;
+      box-shadow: 0 24px 80px rgb(0 0 0 / 35%);
+    }
+
+    figure img { display: block; width: 100%; height: auto; }
+
+    figcaption {
+      padding: 12px 16px;
+      background: #14251f;
+      color: var(--muted);
+      font-size: 1.8rem;
+    }
+
+    .limit-card {
+      padding: 24px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: linear-gradient(145deg, rgb(29 52 42 / 95%), rgb(18 34 27 / 95%));
+    }
+
+    .route-facts {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 22px;
+    }
+
+    .fact {
+      padding: 16px 18px;
+      border-left: 2px solid var(--green);
+      background: rgb(255 255 255 / 4%);
+    }
+
+    .fact strong { display: block; color: var(--lime); font-size: 2.5rem; }
+    .fact span { color: var(--muted); font-size: 2rem; }
+
+    .limits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+    .limit-card h3 { color: var(--green); font-size: 2rem; }
+    .limit-list {
+      display: grid;
+      gap: 12px;
+      margin: 0;
+      padding-left: 1.2em;
+      color: var(--ink);
+      font-size: 1.65rem;
+      line-height: 1.3;
+    }
+
+    .safety-note { margin-top: 18px; color: #dce8df; font-size: 1.6rem; }
+
+    .commands {
+      overflow-x: auto;
+      margin: 22px 0 0;
+      padding: 20px 22px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: #08110e;
+      color: #c9efae;
+      font: 1.75rem/1.5 ui-monospace, "Cascadia Code", Consolas, monospace;
+    }
+
+    .commands code { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+    .footnote { margin-top: 18px; font-size: 1.5rem; }
+
+    .story-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+      margin-top: 32px;
+    }
+
+    .needs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+    .story-card {
+      display: grid;
+      min-height: 200px;
+      padding: 28px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: linear-gradient(145deg, #1d342a, #12221b);
+      place-items: center;
+      text-align: center;
+    }
+
+    .story-card strong {
+      display: block;
+      margin: 0;
+      font-size: 2.5rem;
+      line-height: 1.15;
+    }
+
+    .chat-slide { text-align: center; }
+
+    .chat-proof {
+      display: block;
+      width: min(100%, 1200px);
+      margin: 14px auto 0;
+      overflow: hidden;
+      border: 1px solid #d5e0d8;
+      border-radius: 12px;
+      background: #fff;
+      box-shadow: 0 18px 56px rgb(0 0 0 / 28%);
+    }
+
+    .proof-caption {
+      margin: 14px 0 0;
+      color: var(--lime);
+      font-size: clamp(1.5rem, 2vw, 2rem);
+      font-weight: 650;
+    }
+
+    .chat-proof img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .source-preview {
+      width: min(100%, 680px);
+      margin: 0 auto;
+      border-radius: 14px;
+    }
+
+    .source-preview img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .guide-copy h2 {
+      max-width: 720px;
+      font-size: clamp(2.5rem, 4vw, 4.4rem);
+    }
+
+    .route-copy h2 {
+      font-size: clamp(2.7rem, 4vw, 4.4rem);
+    }
+
+    .route-context {
+      margin-bottom: 16px;
+      font-size: clamp(1.45rem, 1.8vw, 1.9rem);
+    }
+
+    .route-address {
+      margin-bottom: 12px;
+      color: var(--ink);
+      font-size: clamp(1.6rem, 2.2vw, 2.4rem);
+    }
+
+    .route-copy .fact strong { font-size: 2rem; }
+    .route-copy .fact span { font-size: 1.35rem; }
+
+    .guide-copy .action-list li {
+      grid-template-columns: 48px 1fr;
+      gap: 12px;
+      font-size: clamp(1.6rem, 2.3vw, 2.3rem);
+    }
+
+    .slide-indicator {
+      position: fixed;
+      z-index: 2;
+      right: 20px;
+      bottom: 16px;
+      padding: 6px 10px;
+      border: 1px solid rgb(131 214 174 / 24%);
+      border-radius: 8px;
+      background: rgb(12 23 19 / 82%);
+      color: var(--muted);
+      font-size: 1rem;
+      font-variant-numeric: tabular-nums;
+      backdrop-filter: blur(8px);
+      font-weight: 650;
+    }
+
+    .action-list {
+      display: grid;
+      gap: 18px;
+      margin: 28px 0 0;
+      padding: 0;
+      list-style: none;
+      counter-reset: action;
+    }
+
+    .action-list li {
+      display: grid;
+      grid-template-columns: 58px 1fr;
+      align-items: start;
+      gap: 18px;
+      font-size: clamp(2rem, 3.2vw, 3.2rem);
+      line-height: 1.2;
+      counter-increment: action;
+    }
+
+    .action-list li::before {
+      content: counter(action, decimal-leading-zero);
+      color: var(--lime);
+      font-weight: 750;
+    }
+
+    .map-poster {
+      width: 100%;
+      max-height: 68svh;
+      object-fit: contain;
+      border: 1px solid #476756;
+      border-radius: 16px;
+      background: #eef2ed;
+    }
+
+    @media (max-height: 900px) {
+      .slide { padding-block: 24px; }
+      .hero, .split { gap: 32px; }
+      .eyebrow { margin-bottom: 12px; font-size: 1.35rem; }
+      h1, h2 { margin-bottom: 16px; font-size: clamp(2.8rem, 5.2vw, 5rem); }
+      h2 { font-size: clamp(2.5rem, 4.6vw, 4.2rem); }
+      .lead { margin-bottom: 18px; font-size: clamp(1.3rem, 1.8vw, 1.8rem); }
+      .story-grid { gap: 12px; margin-top: 20px; }
+      .story-card { min-height: 120px; padding: 20px; }
+      .story-card strong { font-size: 2rem; }
+      .footnote { margin-top: 10px; font-size: 1.15rem; }
+      .proof-caption { margin-top: 10px; font-size: 1.5rem; }
+      .guide-copy h2, .route-copy h2 { font-size: clamp(2.4rem, 3.8vw, 4rem); }
+      .guide-copy .action-list li { font-size: clamp(1.4rem, 1.8vw, 1.8rem); }
+      .action-list { gap: 12px; margin-top: 16px; }
+      .map-poster { max-height: 50svh; }
+      .route-copy .fact { padding: 10px 12px; }
+      .route-copy .fact strong { font-size: 1.7rem; }
+      .route-copy .fact span { font-size: 1.15rem; }
+      .limits { gap: 12px; }
+      .limit-card { padding: 16px; }
+      .limit-card h3 { font-size: 1.5rem; }
+      .limit-list { gap: 8px; font-size: 1.3rem; }
+      .safety-note { margin-top: 12px; font-size: 1.2rem; }
+      .commands { margin-top: 14px; padding: 14px 16px; font-size: 1.3rem; }
+      .hero figure img { max-height: 48svh; object-fit: contain; }
+    }
+
+    @media (max-width: 850px) {
+      .hero, .split { grid-template-columns: 1fr; }
+      .hero figure { order: 2; }
+      .slide { padding-top: 92px; }
+      .story-grid { grid-template-columns: 1fr; gap: 12px; }
+      .story-card { min-height: 140px; }
+      .chat-proof { width: min(100%, 900px); }
+    }
+
+    @media (max-width: 520px) {
+      .slide { padding: 72px 18px; }
+      h1 { font-size: 3.2rem; }
+      h2 { font-size: 2.8rem; }
+      .action-list li { grid-template-columns: 44px 1fr; font-size: 1.65rem; }
+      .limits, .route-facts { grid-template-columns: 1fr; }
+      .needs-grid { grid-template-columns: 1fr; }
+      .limit-list { font-size: 1.4rem; }
+      .slide-indicator { right: 10px; bottom: 10px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+    }
+
+    @media print {
+      :root { color-scheme: light; }
+      body { background: white; color: #17251e; }
+      .slide-indicator, .progress { display: none !important; }
+      .slide, .slide[hidden] {
+        display: grid !important;
+        min-height: 100vh;
+        padding: 24px;
+        break-after: page;
+        background: white;
+        color: #17251e;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      p, figcaption, .footnote, .fact span { color: #43584c; }
+      figure, .story-card, .limit-card { box-shadow: none; }
+      .story-card, .limit-card { border-color: #cddacf; background: #f0f5ef; color: #17251e; }
+      figcaption { background: #eef2ed; }
+      .action-list li::before, .fact strong,
+      .limit-card h3 { color: #26765b; }
+      .fact { background: #f0f5ef; }
+    }
+  </style>
+</head>
+<body>
+  <div class="progress" aria-hidden="true"><span id="progress-bar"></span></div>
+  <main id="slides" aria-label="Prezentacja projektu Trinitite">
+    <section class="slide" aria-label="Wprowadzenie">
+      <div class="content hero">
+        <div>
+          <p class="eyebrow">Trinitite · lokalny asystent kryzysowy</p>
+          <h1>Pomoc kryzysowa. Nawet bez Internetu.</h1>
+          <p class="lead">Polski model Bielik, wcześniej zapisane poradniki i mapa Warszawy — dostępne na urządzeniu, gdy sieć przestaje działać.</p>
+        </div>
+        <figure>
+          <img src="screenshots/warsaw-route-detail.png" alt="Powiększony wycinek mapy Warszawy z trasą offline." fetchpriority="high">
+          <figcaption>Przykładowa trasa na mapie offline.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="slide" hidden aria-label="Scenariusz awarii">
+      <div class="content">
+        <p class="eyebrow">Scenariusz ilustracyjny · Warszawa · 18:42</p>
+        <h2>Prąd znika. Telefon: 12%. Internet nie działa.</h2>
+        <p class="lead">Dwie pilne potrzeby mieszkańca:</p>
+        <div class="story-grid needs-grid">
+          <article class="story-card"><strong>Sprawdzić oficjalne instrukcje bez Internetu</strong></article>
+          <article class="story-card"><strong>Wyznaczyć drogę, gdy mapy online nie działają</strong></article>
+        </div>
+        <p class="footnote">Fikcyjny scenariusz użycia prototypu.</p>
+      </div>
+    </section>
+
+    <section class="slide" hidden aria-label="Odpowiedź i źródło Bielika">
+      <div class="content chat-slide">
+        <p class="eyebrow">Pytanie → odpowiedź Bielika 4.5B · wygenerowana lokalnie</p>
+        <a class="chat-proof" href="../data/govpl/ec18dcf4f66b1eee.html" target="_blank" rel="noopener" aria-label="Otwórz lokalną kopię artykułu cytowanego w rozmowie">
+          <img src="screenshots/bielik-conversation-proof.png" alt="Zrzut z pytaniem o tytuł sekcji, odpowiedzią Bielika „Długotrwały brak prądu (blackout)” i cytowaniem [S2].">
+        </a>
+        <p class="proof-caption">Bielik wskazuje [S2] — lokalną kopię poradnika.</p>
+      </div>
+    </section>
+
+    <section class="slide" hidden aria-label="Zalecenia z poradnika">
+      <div class="content split">
+        <div class="guide-copy">
+          <p class="eyebrow">Lokalny Poradnik bezpieczeństwa · blackout</p>
+          <h2>W czasie przerwy w dostawie prądu</h2>
+          <ol class="action-list">
+            <li>Oszczędzaj ciepło, zbierz domowników w jednym pokoju.</li>
+            <li>Ogranicz otwieranie lodówki i zamrażarki — dłużej utrzymają niską temperaturę.</li>
+            <li>Odłącz wszystkie urządzenia elektryczne od zasilania.</li>
+          </ol>
+          <p class="footnote">Zalecenia z poradnika gov.pl zapisanego lokalnie — nie porada modelu.</p>
+        </div>
+        <div>
+          <figure class="source-preview">
+            <img src="screenshots/source-preview-closeup.png" alt="Podgląd zapisanej lokalnie sekcji poradnika gov.pl „Długotrwały brak prądu (blackout)” w aplikacji.">
+          </figure>
+          <p class="footnote">Lokalna kopia poradnika · źródło do samodzielnej weryfikacji.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="slide" hidden aria-label="Mapa offline">
+      <div class="content split">
+        <div class="route-copy">
+          <p class="eyebrow">Warszawa · OpenStreetMap</p>
+          <h2>Trasa dostępna offline.</h2>
+          <p class="route-context">Gdy sieć komórkowa nie działa, nadal możesz dotrzeć do znanego punktu w mieście.</p>
+          <p class="route-address">Wioślarska 8 → Plac Defilad 1</p>
+          <div class="route-facts">
+            <div class="fact"><strong>3,58 km</strong><span>Dystans z grafu OSM</span></div>
+            <div class="fact"><strong>~6 min</strong><span>Szacunek bez ruchu na żywo</span></div>
+          </div>
+          <p class="footnote">Przykład demonstracyjny. Mapa nie pokazuje bieżącego ruchu ani zamknięć dróg.</p>
+        </div>
+        <div>
+          <img class="map-poster" src="screenshots/warsaw-route-detail.png" alt="Powiększona mapa offline Warszawy z niebieską trasą między dwoma punktami.">
+          <p class="footnote">OpenStreetMap / OpenFreeMap · © OpenStreetMap contributors</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="slide" hidden aria-label="Zakres i ograniczenia">
+      <div class="content">
+        <p class="eyebrow">Użyteczne — i uczciwe co do granic</p>
+        <h2>Offline nie oznacza aktualizacji ani pewności.</h2>
+        <div class="limits">
+          <article class="limit-card">
+            <h3>Działa offline</h3>
+            <ul class="limit-list">
+              <li>Lokalny model Bielik 4.5B.</li>
+              <li>Zapisane poradniki gov.pl ze źródłami.</li>
+              <li>Mapa i trasy dla Warszawy.</li>
+            </ul>
+          </article>
+          <article class="limit-card">
+            <h3>Poza zakresem prototypu</h3>
+            <ul class="limit-list">
+              <li>Brak ruchu i zamknięć dróg na żywo.</li>
+              <li>Bielik nie uruchamia planera; mapa działa osobno.</li>
+              <li>Odpowiedź modelu wymaga sprawdzenia w źródle.</li>
+            </ul>
+          </article>
+        </div>
+        <p class="safety-note">To nie zastępuje komunikatów służb ani kontaktu z numerem 112.</p>
+      </div>
+    </section>
+
+    <section class="slide" hidden aria-label="Podsumowanie">
+      <div class="content">
+        <p class="eyebrow">Trinitite · gotowe lokalnie</p>
+        <h2>Przygotuj dane, zanim zniknie sieć.</h2>
+        <p class="lead">Trzy filary pomocy dostępnej offline:</p>
+        <div class="story-grid">
+          <article class="story-card"><strong>Bielik 4.5B</strong></article>
+          <article class="story-card"><strong>Poradniki gov.pl</strong></article>
+          <article class="story-card"><strong>Mapa OSM</strong></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="slide" hidden aria-label="Slajd techniczny do pytań">
+      <div class="content">
+        <p class="eyebrow">Slajd zapasowy · pytania techniczne</p>
+        <h2>Uruchomienie prototypu · Linux / WSL</h2>
+        <p class="lead">Przygotuj model, poradniki i mapę przed utratą sieci.</p>
+        <pre class="commands"><code>make install-deps
+make model-bielik-4.5b
+make sync-gov
+make map
+make ui MODEL=SpeakLeash/bielik-4.5b-v3.0-instruct:Q8_0</code></pre>
+        <p class="footnote">Bielik 4.5B Q8 zajmuje około 5 GB. Model i mapa wymagają miejsca na dysku.</p>
+      </div>
+    </section>
+  </main>
+
+  <div class="slide-indicator" id="counter" aria-live="polite">01 / 08</div>
+
+  <script>
+    const slides = [...document.querySelectorAll(".slide")];
+    const counter = document.querySelector("#counter");
+    const progress = document.querySelector("#progress-bar");
+    let active = Math.max(0, Math.min(slides.length - 1, Number(location.hash.slice(1)) - 1 || 0));
+
+    function showSlide(index) {
+      active = Math.max(0, Math.min(slides.length - 1, index));
+      slides.forEach((slide, position) => {
+        slide.hidden = position !== active;
+        slide.setAttribute("aria-hidden", String(position !== active));
+      });
+      counter.textContent = `${String(active + 1).padStart(2, "0")} / ${String(slides.length).padStart(2, "0")}`;
+      progress.style.width = `${((active + 1) / slides.length) * 100}%`;
+      history.replaceState(null, "", `#${active + 1}`);
+    }
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key === " " && event.target instanceof Element && event.target.closest("a, button")) return;
+      if (["ArrowRight", " ", "PageDown"].includes(event.key)) {
+        event.preventDefault();
+        showSlide(active + 1);
+      } else if (["ArrowLeft", "PageUp"].includes(event.key)) {
+        event.preventDefault();
+        showSlide(active - 1);
+      } else if (event.key === "Home") {
+        showSlide(0);
+      } else if (event.key === "End") {
+        showSlide(slides.length - 1);
+      }
+    });
+
+    document.addEventListener("click", (event) => {
+      if (event.target.closest("a, button")) return;
+      showSlide(event.clientX < window.innerWidth * 0.25 ? active - 1 : active + 1);
+    });
+
+    showSlide(active);
+  </script>
+</body>
+</html>

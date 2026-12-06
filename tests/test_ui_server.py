@@ -302,9 +302,12 @@ class UIServerTests(unittest.TestCase):
         with urlopen(self.base_url + "/app.js") as response:
             app_script = response.read()
             self.assertEqual(response.status, 200)
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
             self.assertIn(b"/api/chat", app_script)
             self.assertIn(b"/map-style.json", app_script)
             self.assertIn(b"planned-route", app_script)
+            self.assertIn(b"renderAssistantMarkdown", app_script)
+            self.assertIn(b'replace(/\\r\\n?/g, "\\n")', app_script)
             self.assertNotIn(b"tile.openstreetmap.org", app_script)
         with urlopen(self.base_url + "/styles.css") as response:
             self.assertEqual(response.status, 200)

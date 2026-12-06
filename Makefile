@@ -8,6 +8,8 @@ PLLuM_8B_MODEL ?= PRIHLOP/PLLuM:8b
 PLLuM_TOOLS_MODEL ?= antoniprzybylik/pllum:12b
 VENV_DIR ?= .venv
 DIST_DIR ?= dist
+MAP_OSM_EXTRACT ?= data/osm/tmp4ea66br1.osm.gz
+UI_PORT ?= 8000
 VENV_PYTHON := $(VENV_DIR)/bin/python
 
 .PHONY: install-deps setup build model \
@@ -15,11 +17,11 @@ VENV_PYTHON := $(VENV_DIR)/bin/python
 	model-pllum model-pllum-tools sync-gov map test ui
 
 install-deps:
-	bash scripts/install-dependencies.sh
-	VENV_DIR="$(VENV_DIR)" bash scripts/setup.sh
+	PYTHON="$(PYTHON)" bash scripts/install-dependencies.sh
+	PYTHON="$(PYTHON)" VENV_DIR="$(VENV_DIR)" bash scripts/setup.sh
 
 setup:
-	VENV_DIR="$(VENV_DIR)" bash scripts/setup.sh
+	PYTHON="$(PYTHON)" VENV_DIR="$(VENV_DIR)" bash scripts/setup.sh
 
 build: setup
 	$(VENV_PYTHON) -m pip wheel --no-deps --wheel-dir "$(DIST_DIR)" .
@@ -47,11 +49,12 @@ sync-gov: setup
 
 map: setup
 	$(VENV_PYTHON) -m pip install -r requirements-map.txt
-	$(VENV_PYTHON) -m trinitite.osm_map
+	OSM_INPUT="$(MAP_OSM_EXTRACT)" bash scripts/build_offline_map.sh
+	$(VENV_PYTHON) -m trinitite.osm_map --extract "$(MAP_OSM_EXTRACT)"
 
 test:
 	$(VENV_PYTHON) -m pip install -r requirements-map.txt
 	$(VENV_PYTHON) -m unittest discover -s tests -v
 
 ui:
-	$(VENV_PYTHON) -m trinitite.ui_server
+	TRINITITE_MODEL="$(MODEL)" $(VENV_PYTHON) -m trinitite.ui_server --port "$(UI_PORT)"

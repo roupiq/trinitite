@@ -238,6 +238,8 @@ h2 { margin: 0; font: 700 12px "Manrope", sans-serif; letter-spacing: -.1px; }
   color: #435149;
   font-size: 11px;
   line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .answer-label {
   margin-left: 7px;
@@ -253,6 +255,75 @@ h2 { margin: 0; font: 700 12px "Manrope", sans-serif; letter-spacing: -.1px; }
   color: #3e4c44;
   font-size: 11px;
   line-height: 1.75;
+}
+.answer-content {
+  min-width: 0;
+  color: #3e4c44;
+  font-size: 11px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.answer-content > :first-child { margin-top: 7px; }
+.answer-content > :last-child { margin-bottom: 0; }
+.answer-content h1,
+.answer-content h2,
+.answer-content h3,
+.answer-content h4,
+.answer-content h5,
+.answer-content h6 {
+  margin: 10px 0 5px;
+  line-height: 1.35;
+  color: #30483a;
+}
+.answer-content h1 { font-size: 16px; }
+.answer-content h2 { font-size: 14px; }
+.answer-content h3,
+.answer-content h4,
+.answer-content h5,
+.answer-content h6 { font-size: 12px; }
+.answer-content ul,
+.answer-content ol {
+  margin: 7px 0 9px;
+  padding-left: 20px;
+}
+.answer-content li { margin: 3px 0; }
+.answer-content blockquote {
+  margin: 8px 0;
+  padding: 5px 10px;
+  border-left: 3px solid #86a28f;
+  background: #f6f8f5;
+  color: #56665d;
+}
+.answer-content code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: #edf1ed;
+  font-family: "DM Mono", monospace;
+  font-size: 10px;
+}
+.answer-content pre {
+  max-width: 100%;
+  margin: 8px 0;
+  padding: 9px 10px;
+  overflow-x: auto;
+  border: 1px solid #e2e8e3;
+  border-radius: 5px;
+  background: #f3f6f3;
+  white-space: pre;
+}
+.answer-content pre code {
+  padding: 0;
+  background: transparent;
+}
+.answer-content hr {
+  border: 0;
+  border-top: 1px solid #dde5df;
+  margin: 10px 0;
+}
+.answer-content a {
+  color: #397052;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
 }
 .citation-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .citation {

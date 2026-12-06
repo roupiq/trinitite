@@ -16,6 +16,13 @@ Agent ACP korzysta z lokalnego Ollama i semantycznego wyszukiwania RAG. Raport a
 zgłoszenia drogowego nie są zapisywane bez jednorazowej zgody operatora w
 kliencie ACP. Prototyp nie zastępuje służb ratunkowych ani profesjonalnej porady.
 
+## Prezentacja
+
+Zobacz [interaktywną prezentację projektu](docs/prezentacja.html) ze scenariuszem
+awarii zasilania, zrzutami działającego interfejsu Bielik i trasą na mapie offline.
+
+[![Trinitite: lokalny Bielik, źródła i mapa Warszawy](docs/screenshots/offline-assistant-map.png)](docs/prezentacja.html)
+
 ## Podział pracy dla 3 osób
 
 ### Osoba 1 — agent, model lokalny i ACP
@@ -79,9 +86,11 @@ Ubuntu, Mint i ich pochodne.
 
 `make setup` tworzy lokalne środowisko `.venv`; `make model` pobiera model
 czatu i embeddingów; `make sync-gov` pobiera lokalne źródła; `make map` buduje
-lokalny graf drogowy OSM Warszawy; `make build` buduje wheel w `dist/`; `make
-test` uruchamia testy. Do renderowania mapy wektorowej potrzebny jest dodatkowo
-plik `data/osm/warsaw-openfreemap.mbtiles` — jego budowanie opisano niżej.
+graf drogowy Warszawy oraz mapę wektorową OpenFreeMap w MBTiles; `make build`
+buduje wheel w `dist/`, a `make test` uruchamia testy. Pierwsze budowanie mapy
+pobiera wyciąg OSM, jeśli nie ma go jeszcze w `data/osm/`. Interpreter
+Python można wskazać przez `PYTHON=/ścieżka/do/python3`, np. `make map
+PYTHON=/usr/bin/python3`.
 Jeśli Ollama nie uruchamia się jako usługa, uruchom `ollama serve` w osobnym
 terminalu. W WSL polecenia wykonuj wewnątrz dystrybucji i używaj Ollama
 dostępnej z tej samej dystrybucji.
@@ -141,9 +150,15 @@ wyraźnie ostrzega, że trasowanie ani zapisy nie zostały wykonane. Obsługa ma
 i zapisów wymagają modelu z wywołaniami narzędzi.
 
 Każdy cel pobiera również `nomic-embed-text`. Inny model czatu można pobrać
-przez `make model MODEL=<tag>`, a wybrać przy uruchomieniu przez
-`TRINITITE_MODEL=<tag> make ui`. Dla przykładu, domyślny wcześniej używany
-`llama3.2:1b` jest nadal dostępny jako `make model MODEL=llama3.2:1b`.
+przez `make model MODEL=<tag>`, a wybrać przy uruchomieniu interfejsu przez
+`make ui MODEL=<tag>`. Domyślnie używany jest `qwen3:1.7b`; model musi być
+wcześniej pobrany przez Ollama. Jeśli na domyślnym porcie działa już inna
+instancja interfejsu, można uruchomić kolejną przez `UI_PORT=8001`.
+Przykładowo, aby użyć Bielika w interfejsie:
+
+```sh
+make ui MODEL=SpeakLeash/bielik-4.5b-v3.0-instruct:Q8_0 UI_PORT=8001
+```
 
 ### Testowanie przez ACP
 
@@ -204,11 +219,15 @@ Otwórz `http://127.0.0.1:8000`. Serwer udostępnia pliki z `ui/` i lokalne
 wyszukiwanie w `data/govpl/`; można wskazać inny katalog przez
 `TRINITITE_DATA_DIR` lub opcję `--data-dir`. Serwer nasłuchuje wyłącznie na
 loopback, a interfejs i API nie wymagają Internetu.
-Przed pierwszym uruchomieniem przygotuj bazę mapy poleceniem
-`bash scripts/build_offline_map.sh`; serwer domyślnie oczekuje pliku
-`data/osm/warsaw-openfreemap.mbtiles`.
+`make map` buduje bazę grafu do trasowania i bazę kafelków wektorowych
+`data/osm/warsaw-openfreemap.mbtiles`. Samą mapę wektorową można zbudować
+poleceniem `bash scripts/build_offline_map.sh`; skrypt pobiera brakujący wyciąg
+OSM i zachowuje go do kolejnych przebudowań. Domyślna ścieżka wyciągu to
+`data/osm/tmp4ea66br1.osm.gz`; można ją zmienić przez
+`make map MAP_OSM_EXTRACT=/ścieżka/do/warsaw.osm.gz`.
 
-Interfejs używa lokalnego Ollama i modelu `qwen3:1.7b`. Model przeszukuje
+Interfejs używa skonfigurowanego lokalnego modelu Ollama (domyślnie
+`qwen3:1.7b`). Model przeszukuje
 lokalne pliki `.txt`, `.md`, `.html` i `.htm`, a odpowiedzi oparte na
 znalezionych fragmentach cytuje w panelu źródeł. Zweryfikowany odnośnik do
 oficjalnego źródła otwiera się online, a gdy strona jest niedostępna, interfejs
@@ -234,23 +253,27 @@ zawiera 5 890 kafelków w zoomach 8–15 i obejmuje bbox
 powiększenie kafelków zoomu 15. Mapa działa bez sieci po wygenerowaniu bazy;
 jej zakres nie obejmuje całego kraju.
 
-Do ponownego zbudowania mapy użyj kompletnego wyciągu
-`data/osm/tmp4ea66br1.osm.gz` i polecenia:
+Do zbudowania mapy potrzebne są JDK 25+, `osmium`, Git i `curl`. Pierwszy
+`make map` pobiera kompletne dane OSM Warszawy z
+[BBBike](https://download.bbbike.org/osm/bbbike/Warsaw/Warsaw.osm.gz), około
+247 MiB, i zapisuje je w `data/osm/tmp4ea66br1.osm.gz`. Kolejne uruchomienia
+używają lokalnej kopii, o ile jej ścieżka nie zostanie zmieniona.
 
 ```sh
-bash scripts/build_offline_map.sh
+make map
 ```
 
-Wymagane są JDK 25+, `osmium` i Git. Pierwsze uruchomienie pobiera przypięty
-kod profilu Planetiler OpenMapTiles, jego zależności Mavenowe i pomocnicze
+`make map` instaluje też zależności Pythonowe z `requirements-map.txt`, buduje
+kafelki wektorowe, a następnie używa tego samego wyciągu do utworzenia grafu
+trasowania. Pierwsze budowanie pobiera przypięty kod profilu Planetiler
+OpenMapTiles, jego zależności Mavenowe i pomocnicze
 źródła Natural Earth/water. Cache tych źródeł może zajmować około 820 MiB
 (m.in. około 754 MiB water polygons i 65 MiB lake centerlines); nie są to
 gotowe kafelki. Konwersja wyciągu i budowanie są lokalne. Kod buildera i
 pobrane źródła pozostają w ignorowanym `data/osm/`. Wyciąg OSM ma około
 248 MiB, a wynikowa baza około 108 MiB; skrypt uruchamia JVM z limitem heap
 4 GiB. Wersja Planetiler jest przypięta w skrypcie, żeby wynik dało się
-odtworzyć. Sam wyciąg OSM nie jest przechowywany w Git i musi być dostępny pod
-podaną ścieżką przed uruchomieniem skryptu.
+odtworzyć. Wyciąg OSM i wygenerowane bazy nie są przechowywane w Git.
 
 Dla szybkiego sprawdzenia trasy Wioślarska 8 → Plac Defilad 1 można użyć
 przygotowanej lokalnie bazy testowej:
