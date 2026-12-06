@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_EXTRACT = ROOT / "data" / "osm" / "warsaw.osm.gz"
 DEFAULT_OUTPUT = ROOT / "data" / "osm" / "warsaw.mbtiles"
 TILE_SIZE = 256
+ROAD_LABEL_REPEAT_DISTANCE = 220
 MAX_MERCATOR_LAT = 85.05112878
 BACKGROUND = (244, 242, 237)
 Point = tuple[float, float]
@@ -142,7 +143,7 @@ def _way_min_zoom(kind: str, tags: dict[str, str]) -> int:
         base = highway.removesuffix("_link")
         return ROAD_ZOOM.get(base, 14 if highway in {"track", "path", "footway", "cycleway"} else 13)
     if kind == "building":
-        return 14
+        return 15
     if kind == "green":
         return 10
     if kind == "landuse":
@@ -670,6 +671,7 @@ def _draw_tile(
     tile_x: int,
     tile_y: int,
     font: ImageFont.FreeTypeFont,
+    label_context: dict[str, list[tuple[float, float, float]]] | None = None,
 ) -> Image.Image:
     image = Image.new("RGB", (TILE_SIZE, TILE_SIZE), BACKGROUND)
     draw = ImageDraw.Draw(image)
@@ -756,11 +758,17 @@ def _draw_tile(
         if not name or not label_paths:
             continue
         if kind == "road":
-            min_label_zoom = ROAD_ZOOM.get(
-                tags.get("highway", "").removesuffix("_link"), 13
-            ) + 1
+            road_type = tags.get("highway", "").removesuffix("_link")
+            min_label_zoom = ROAD_ZOOM.get(road_type, 13) + 1
+            if road_type in {
+                "residential",
+                "unclassified",
+                "living_street",
+                "service",
+            }:
+                min_label_zoom += 1
             priority = ROAD_ORDER.get(
-                tags.get("highway", "").removesuffix("_link"), 9
+                road_type, 9
             )
             color = (90, 91, 87)
         elif kind == "waterway":
@@ -787,20 +795,13 @@ def _draw_tile(
         place = tags.get("place")
         if place:
             color = (120, 94, 65)
-            radius = 3 if place in {"city", "town"} else 2
             priority = 0 if place in {"city", "town"} else 1
         else:
             color = (161, 99, 73)
-            radius = 2
             priority = 4
-        draw.ellipse(
-            (point[0] - radius, point[1] - radius, point[0] + radius, point[1] + radius),
-            fill=color,
-            outline=(255, 255, 255),
-        )
         name = _label_text(tags)
         if name:
-            label_min_zoom = _point_min_zoom("place", tags) if place else 17
+            label_min_zoom = _point_min_zoom("place", tags) if place else 16
             labels.append(
                 (priority, name, point, color, None, label_min_zoom)
             )
@@ -836,12 +837,22 @@ def _draw_tile(
         ):
             continue
         normalized_name = name.casefold()
-        repeat_distance = max(90, right - left + 24)
+        repeat_distance = max(ROAD_LABEL_REPEAT_DISTANCE, right - left + 24)
         if any(
             (point[0] - x) ** 2 + (point[1] - y) ** 2 < max(
                 repeat_distance, other_distance
             ) ** 2
             for x, y, other_distance in placed_names.get(normalized_name, [])
+        ):
+            continue
+        world_point = (
+            tile_x * TILE_SIZE + point[0],
+            tile_y * TILE_SIZE + point[1],
+        )
+        if path is not None and label_context and any(
+            (world_point[0] - x) ** 2 + (world_point[1] - y) ** 2
+            < max(repeat_distance, other_distance) ** 2
+            for x, y, other_distance in label_context.get(normalized_name, [])
         ):
             continue
         candidate = (left - 2, top - 2, right + 2, bottom + 2)
@@ -869,6 +880,10 @@ def _draw_tile(
         placed_names.setdefault(normalized_name, []).append(
             (point[0], point[1], repeat_distance)
         )
+        if path is not None and label_context is not None:
+            label_context.setdefault(normalized_name, []).append(
+                (*world_point, repeat_distance)
+            )
         if len(occupied) >= 90:
             break
     return image
@@ -925,8 +940,21 @@ def _build_tile_database(
             f"Rendering z{zoom}: {((east_x - west_x + 1) * (south_y - north_y + 1)):,} tiles…",
             flush=True,
         )
+        label_context: dict[str, list[tuple[float, float, float]]] = {}
         for tile_y in range(north_y, south_y + 1):
             _, south, _, north = _tile_bounds(west_x, tile_y, zoom)
+            if tile_y > north_y:
+                context_start_y = (
+                    tile_y * TILE_SIZE - ROAD_LABEL_REPEAT_DISTANCE
+                )
+                label_context = {
+                    name: [
+                        position
+                        for position in positions
+                        if position[1] >= context_start_y
+                    ]
+                    for name, positions in label_context.items()
+                }
             for tile_x in range(west_x, east_x + 1):
                 west, _, east, _ = _tile_bounds(tile_x, tile_y, zoom)
                 rows = list(
@@ -942,9 +970,11 @@ def _build_tile_database(
                         (east, west, north, south, zoom),
                     )
                 )
-                image = _draw_tile(rows, zoom, tile_x, tile_y, font)
+                image = _draw_tile(
+                    rows, zoom, tile_x, tile_y, font, label_context
+                )
                 encoded = BytesIO()
-                image.save(encoded, format="WEBP", quality=50, method=4)
+                image.save(encoded, format="WEBP", quality=50, method=0)
                 tms_y = scale - 1 - tile_y
                 connection.execute(
                     "INSERT INTO tiles VALUES (?, ?, ?, ?)",
@@ -963,7 +993,7 @@ def build_tiles(
     output: Path = DEFAULT_OUTPUT,
     *,
     min_zoom: int = 8,
-    max_zoom: int = 17,
+    max_zoom: int = 16,
     bbox: tuple[float, float, float, float] | None = None,
 ) -> dict[str, int]:
     """Create an MBTiles database without network access."""
@@ -1060,11 +1090,16 @@ def crop_tiles(
     source: Path,
     output: Path,
     bbox: tuple[float, float, float, float],
+    *,
+    min_zoom: int = 0,
+    max_zoom: int = 19,
 ) -> int:
     """Copy an existing MBTiles database into a smaller geographic subset."""
     source = source.resolve()
     output = output.resolve()
     _validate_bbox(bbox)
+    if not 0 <= min_zoom <= max_zoom <= 19:
+        raise ValueError("Zoom levels must satisfy 0 <= min_zoom <= max_zoom <= 19.")
     if not source.is_file():
         raise FileNotFoundError(f"MBTiles database does not exist: {source}")
     if source == output:
@@ -1130,6 +1165,8 @@ def crop_tiles(
                 ]
                 copied_zooms: list[int] = []
                 for zoom in zooms:
+                    if not min_zoom <= zoom <= max_zoom:
+                        continue
                     scale = 1 << zoom
                     west_x = max(
                         0, int((clipped_bbox[0] + 180) / 360 * scale)
@@ -1208,7 +1245,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--extract", type=Path, default=DEFAULT_EXTRACT)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--min-zoom", type=int, default=8)
-    parser.add_argument("--max-zoom", type=int, default=17)
+    parser.add_argument("--max-zoom", type=int, default=16)
     parser.add_argument(
         "--crop-from",
         type=Path,
@@ -1225,7 +1262,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.crop_from:
             if args.bbox is None:
                 parser.error("--crop-from requires --bbox.")
-            tile_count = crop_tiles(args.crop_from, args.output, args.bbox)
+            tile_count = crop_tiles(
+                args.crop_from,
+                args.output,
+                args.bbox,
+                min_zoom=args.min_zoom,
+                max_zoom=args.max_zoom,
+            )
             counts = None
         else:
             counts = build_tiles(

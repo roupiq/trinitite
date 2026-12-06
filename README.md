@@ -120,9 +120,13 @@ lokalnego. Interfejs używa lokalnie dołączonej biblioteki Leaflet 1.9.4 oraz
 lokalnie wygenerowanych kafelków WebP w bazie MBTiles. Przeglądarka pobiera
 wyłącznie widoczne kafelki z lokalnego serwera; przesuwanie i zoom nie
 przetwarzają grafu dróg. Mapa obejmuje bbox kompletnego wyciągu OSM, poziomy
-zoom 8–17 oraz drogi, ich nazwy, budynki, obszary zielone, wodę, kolej i
-oznaczone punkty. Lokalny graf routingu nadal odpowiada za planowanie trasy,
+zoom 8–16 w interfejsie oraz drogi, ich nazwy, budynki, obszary zielone, wodę,
+kolej i oznaczone punkty. Pełna baza zawiera również zoom 17, ale interfejs
+ogranicza powiększenie o jeden poziom dla szybszego podglądu offline. Lokalny
+graf routingu nadal odpowiada za planowanie trasy,
 która jest nakładana na kafelki. Nie są używane publiczne serwery kafelków.
+Budynki pojawiają się od zoomu 15; etykiety ulic są rozrzedzane i
+deduplikowane między kafelkami, a punkty wyświetlają nazwy bez kropek-markerów.
 
 Wygenerowana baza `data/osm/warsaw.mbtiles` nie jest dodawana do Gita
 (katalog `data/` jest ignorowany). Zbudowana baza ma 260 444 160 bajtów
@@ -150,16 +154,18 @@ Do szybkiego testowania zmian można zbudować mniejszy wycinek centrum Warszawy
 .venv/bin/python -m trinitite.offline_tiles \
   --crop-from data/osm/warsaw.mbtiles \
   --output data/osm/warsaw-test.mbtiles \
-  --bbox 20.99,52.21,21.05,52.25
+  --bbox 20.99,52.21,21.05,52.25 \
+  --min-zoom 8 --max-zoom 16
 .venv/bin/python -m trinitite.ui_server \
   --port 8002 --map-tiles data/osm/warsaw-test.mbtiles
 ```
 
 `--bbox` przyjmuje kolejno długość zachodnią, szerokość południową, długość
 wschodnią i szerokość północną. `--crop-from` kopiuje istniejące kafelki bez
-ponownego czytania źródła OSM; dla pełnej bazy Warszawy wycinek zawiera około
-800 kafelków zamiast 90 607. Ponowne renderowanie kafelków ze źródła OSM nadal
-wymaga przetworzenia całego wyciągu.
+ponownego czytania źródła OSM i respektuje zakres zoomów. Pominięcie zoomu 17
+zmniejsza liczbę testowych kafelków; domyślny limit generatora to teraz zoom
+16, a pełny poziom 17 można jawnie włączyć przez `--max-zoom 17`. Ponowne
+renderowanie kafelków ze źródła OSM nadal wymaga przetworzenia całego wyciągu.
 
 Konwersja dużego pliku używa
 strumieniowego parsera i dyskowego indeksu SQLite, więc nie buduje całego grafu

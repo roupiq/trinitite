@@ -152,11 +152,153 @@ class OfflineTileTests(unittest.TestCase):
         angle = draw_label.call_args.args[2][2]
         self.assertGreater(abs(angle), 20)
 
-    def test_poi_labels_are_hidden_until_zoom_seventeen(self):
+    def test_same_street_name_is_not_repeated_within_short_distance(self):
+        zoom = 16
+        center = [52.23, 21.02]
+        pixel_x, pixel_y = _tile_xy(center[1], center[0], zoom)
+        tile_x, tile_y = int(pixel_x // 256), int(pixel_y // 256)
+        scale = 256 * (2**zoom)
+
+        def coordinate(x, y):
+            world_x = tile_x * 256 + x
+            world_y = tile_y * 256 + y
+            lon = world_x / scale * 360 - 180
+            lat = math.degrees(
+                math.atan(math.sinh(math.pi * (1 - 2 * world_y / scale)))
+            )
+            return [lat, lon]
+
+        tags = json.dumps({"highway": "residential", "name": "Wioślarska"})
+        rows = [
+            (
+                "road",
+                tags,
+                "line",
+                json.dumps([[coordinate(20, 120), coordinate(115, 120)]]),
+            ),
+            (
+                "road",
+                tags,
+                "line",
+                json.dumps([[coordinate(140, 120), coordinate(240, 120)]]),
+            ),
+        ]
+        with patch(
+            "trinitite.offline_tiles._draw_path_label",
+            wraps=offline_tiles._draw_path_label,
+        ) as draw_label:
+            _draw_tile(
+                rows,
+                zoom,
+                tile_x,
+                tile_y,
+                ImageFont.load_default(size=11),
+            )
+
+        self.assertEqual(draw_label.call_count, 1)
+
+    def test_minor_street_names_are_hidden_until_zoom_fourteen(self):
+        zoom = 13
+        center = [52.23, 21.02]
+        pixel_x, pixel_y = _tile_xy(center[1], center[0], zoom)
+        tile_x, tile_y = int(pixel_x // 256), int(pixel_y // 256)
+        scale = 256 * (2**zoom)
+
+        def coordinate(x, y):
+            world_x = tile_x * 256 + x
+            world_y = tile_y * 256 + y
+            lon = world_x / scale * 360 - 180
+            lat = math.degrees(
+                math.atan(math.sinh(math.pi * (1 - 2 * world_y / scale)))
+            )
+            return [lat, lon]
+
+        rows = [
+            (
+                "road",
+                json.dumps({"highway": "residential", "name": "Local Street"}),
+                "line",
+                json.dumps([[coordinate(30, 120), coordinate(220, 120)]]),
+            )
+        ]
+        with patch("trinitite.offline_tiles._draw_path_label") as draw_label:
+            _draw_tile(
+                rows,
+                zoom,
+                tile_x,
+                tile_y,
+                ImageFont.load_default(size=11),
+            )
+
+        draw_label.assert_not_called()
+
+    def test_same_street_name_is_not_repeated_across_tile_boundary(self):
+        zoom = 16
+        center = [52.23, 21.02]
+        pixel_x, pixel_y = _tile_xy(center[1], center[0], zoom)
+        tile_x, tile_y = int(pixel_x // 256), int(pixel_y // 256)
+        scale = 256 * (2**zoom)
+
+        def coordinate(tile_offset, x, y):
+            world_x = (tile_x + tile_offset) * 256 + x
+            world_y = tile_y * 256 + y
+            lon = world_x / scale * 360 - 180
+            lat = math.degrees(
+                math.atan(math.sinh(math.pi * (1 - 2 * world_y / scale)))
+            )
+            return [lat, lon]
+
+        tags = json.dumps({"highway": "primary", "name": "Same Street"})
+        first_tile_rows = [
+            (
+                "road",
+                tags,
+                "line",
+                json.dumps([[coordinate(0, 100, 120), coordinate(0, 250, 120)]]),
+            )
+        ]
+        next_tile_rows = [
+            (
+                "road",
+                tags,
+                "line",
+                json.dumps([[coordinate(1, 5, 120), coordinate(1, 155, 120)]]),
+            )
+        ]
+        label_context = {}
+        with patch(
+            "trinitite.offline_tiles._draw_path_label",
+            wraps=offline_tiles._draw_path_label,
+        ) as draw_label:
+            _draw_tile(
+                first_tile_rows,
+                zoom,
+                tile_x,
+                tile_y,
+                ImageFont.load_default(size=11),
+                label_context,
+            )
+            _draw_tile(
+                next_tile_rows,
+                zoom,
+                tile_x + 1,
+                tile_y,
+                ImageFont.load_default(size=11),
+                label_context,
+            )
+
+        self.assertEqual(draw_label.call_count, 1)
+
+    def test_buildings_start_at_zoom_fifteen(self):
+        self.assertEqual(
+            offline_tiles._way_min_zoom("building", {"building": "yes"}), 15
+        )
+
+    def test_poi_labels_are_visible_at_zoom_sixteen(self):
         tags = json.dumps({"name": "Local cafe", "amenity": "cafe"})
         coordinates = [52.2297, 21.0122]
         rows = [("poi", tags, "point", json.dumps(coordinates))]
-        pixel_x, pixel_y = _tile_xy(coordinates[1], coordinates[0], 17)
+        pixel_x, pixel_y = _tile_xy(coordinates[1], coordinates[0], 16)
         tile_x, tile_y = int(pixel_x // 256), int(pixel_y // 256)
         drawn_labels = []
         original_text = ImageDraw.ImageDraw.text
@@ -169,7 +311,7 @@ class OfflineTileTests(unittest.TestCase):
         with patch.object(ImageDraw.ImageDraw, "text", capture_text):
             _draw_tile(
                 rows,
-                16,
+                15,
                 tile_x // 2,
                 tile_y // 2,
                 ImageFont.load_default(size=11),
@@ -177,13 +319,31 @@ class OfflineTileTests(unittest.TestCase):
             self.assertEqual(drawn_labels, [])
             _draw_tile(
                 rows,
-                17,
+                16,
                 tile_x,
                 tile_y,
                 ImageFont.load_default(size=11),
             )
 
         self.assertEqual(drawn_labels, ["Local cafe"])
+
+    def test_named_points_do_not_render_placeholder_dots(self):
+        tags = json.dumps({"name": "Local cafe", "amenity": "cafe"})
+        coordinates = [52.2297, 21.0122]
+        rows = [("poi", tags, "point", json.dumps(coordinates))]
+        pixel_x, pixel_y = _tile_xy(coordinates[1], coordinates[0], 16)
+        tile_x, tile_y = int(pixel_x // 256), int(pixel_y // 256)
+
+        with patch.object(ImageDraw.ImageDraw, "ellipse") as draw_ellipse:
+            _draw_tile(
+                rows,
+                16,
+                tile_x,
+                tile_y,
+                ImageFont.load_default(size=11),
+            )
+
+        draw_ellipse.assert_not_called()
 
     def test_crops_existing_mbtiles_without_rebuilding_tiles(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -221,8 +381,18 @@ class OfflineTileTests(unittest.TestCase):
                         for y in range(4)
                     ],
                 )
+                connection.executemany(
+                    "INSERT INTO tiles VALUES (3, ?, ?, ?)",
+                    [
+                        (x, y, f"{x},{y}".encode())
+                        for x in range(8)
+                        for y in range(8)
+                    ],
+                )
 
-            count = crop_tiles(source, output, (-90, -66, 0, 0))
+            count = crop_tiles(
+                source, output, (-90, -66, 0, 0), min_zoom=2, max_zoom=2
+            )
 
             self.assertEqual(count, 2)
             with sqlite3.connect(output) as connection:
@@ -230,6 +400,7 @@ class OfflineTileTests(unittest.TestCase):
                 metadata = dict(connection.execute("SELECT name, value FROM metadata"))
                 self.assertEqual(connection.execute("SELECT count(*) FROM tiles").fetchone()[0], 2)
             self.assertEqual(metadata["name"], "Test map (subset)")
+            self.assertEqual(metadata["maxzoom"], "2")
             self.assertEqual(metadata["attribution"], "© OpenStreetMap contributors")
 
 

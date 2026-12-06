@@ -108,7 +108,7 @@ function initializeOsmMap() {
     center: DEFAULT_MAP_CENTER,
     zoom: DEFAULT_MAP_ZOOM,
     minZoom: 8,
-    maxZoom: 17,
+    maxZoom: 16,
     zoomSnap: 1,
     zoomDelta: 1,
     wheelPxPerZoomLevel: 60,
@@ -122,7 +122,7 @@ function initializeOsmMap() {
   routeLayer = L.layerGroup().addTo(osmMap);
   tileLayer = L.tileLayer("/tiles/{z}/{x}/{y}.webp", {
     minZoom: 8,
-    maxZoom: 17,
+    maxZoom: 16,
     updateWhenIdle: true,
     keepBuffer: 2,
     attribution: "© OpenStreetMap contributors",
