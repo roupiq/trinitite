@@ -85,16 +85,73 @@ trzeba zainstalować w systemie hosta.
 lokalną mapę OSM Warszawy. `make build` buduje wheel w `dist/`, a `make test`
 uruchamia testy. Ponowne pobranie z `make model` nie pobiera ponownie modeli już
 zainstalowanych w Ollama. Inne modele można wskazać przez
-`make model MODEL=qwen2.5:1.5b EMBEDDING_MODEL=nomic-embed-text` albo zmienne
-`TRINITITE_MODEL` i `TRINITITE_EMBEDDING_MODEL`. Jeśli serwer Ollama nie uruchamia
-się automatycznie, uruchom `ollama serve` w osobnym terminalu. Inny model
-można wskazać przez `make model MODEL=llama3.2:3b` lub zmienną
-`TRINITITE_MODEL`. Można też wykonać kroki bez `make`:
+`make model MODEL=qwen2.5:3b` albo zmienne `TRINITITE_MODEL` i
+`TRINITITE_EMBEDDING_MODEL`. Jeśli serwer Ollama nie uruchamia się automatycznie,
+uruchom `ollama serve` w osobnym terminalu. Można też wykonać kroki bez `make`:
 
 ```sh
 bash scripts/setup.sh
 bash scripts/download-model.sh
 ```
+
+### Wybór modelu Ollama
+
+Domyślnie pobierany jest `llama3.2:1b`. Dostępne są również gotowe cele dla
+polskiego modelu Bielik:
+
+```sh
+make model-bielik-1.5b
+make model-bielik-4.5b
+make model-bielik-minitron-7b
+make model-pllum
+make model-pllum-tools
+```
+
+Używają odpowiednio [Bielik 1.5B Q8 (ok. 1,7 GB)](https://ollama.com/SpeakLeash/bielik-1.5b-v3.0-instruct)
+i [Bielik 4.5B Q8 (ok. 5,1 GB)](https://ollama.com/SpeakLeash/bielik-4.5b-v3.0-instruct).
+Dołączony [Bielik Minitron 7B Q4_K_M (ok. 4,5 GB)](https://ollama.com/SpeakLeash/bielik-minitron-7B-v3.0-instruct)
+jest większy pod względem liczby parametrów, ale jego plik jest mniejszy i
+Ollama oznacza go jako obsługujący narzędzia. Dla Bielika 1.5B i 4.5B Ollama
+nie deklaruje obsługi narzędzi; aplikacja ponawia wtedy czat bez narzędzi.
+Funkcje wymagające narzędzi, np. planowanie tras, pozostają dla nich
+niedostępne, a UI informuje o tym ograniczeniu.
+
+`make model-pllum` pobiera [PLLuM 8B](https://ollama.com/PRIHLOP/PLLuM:8b)
+(ok. 16 GB). To wariant F16 i nie jest oznaczony w Ollama jako obsługujący
+narzędzia. `make model-pllum-tools` pobiera społecznościowy
+[PLLuM 12B](https://ollama.com/antoniprzybylik/pllum:12b) (ok. 25 GB), który
+Ollama oznacza jako obsługujący narzędzia. To nie jest mały model; jego
+zapotrzebowanie na pamięć jest znaczne.
+
+Każdy z tych celów pobiera również domyślny model embeddingów
+`nomic-embed-text`, wymagany do wyszukiwania RAG. Można go zmienić, np.:
+
+```sh
+make model-bielik-1.5b EMBEDDING_MODEL=nomic-embed-text
+```
+
+Jeśli ważniejszy jest mały rozmiar i obsługa narzędzi niż specjalizacja
+wyłącznie w języku polskim, [Qwen2.5 3B](https://ollama.com/library/qwen2.5:3b)
+to wielojęzyczny model o rozmiarze ok. 1,9 GB, oznaczony w Ollama jako
+obsługujący narzędzia. Można go pobrać przez `make model MODEL=qwen2.5:3b`.
+Nie jest to model dostrojony specjalnie do polskiego, więc jakość odpowiedzi
+po polsku warto sprawdzić w swoim zastosowaniu.
+
+Dowolny inny model dostępny w Ollama można pobrać przez `make model
+MODEL=<tag>`, np. `make model MODEL=qwen2.5:3b`. Pobranie modelu nie zmienia
+konfiguracji używanej przy uruchomieniu aplikacji: ustaw
+`TRINITITE_MODEL=<tag>` na ten sam tag (np. w środowisku terminala), aby
+aplikacja używała wybranego modelu. Domyślne wartości projektu pozostają
+`llama3.2:1b` i `nomic-embed-text`.
+
+Przykład uruchomienia z modelem PLLuM obsługującym narzędzia:
+
+```sh
+TRINITITE_MODEL=antoniprzybylik/pllum:12b make ui
+```
+
+Wariant Bielik Minitron można wybrać analogicznie, używając tagu
+`SpeakLeash/bielik-minitron-7B-v3.0-instruct:Q4_K_M`.
 
 `make sync-gov` pobiera lub odświeża adresy z `config/govpl_sources.txt` do
 `data/govpl/`, skąd korzysta RAG. Uruchom je, gdy Internet jest dostępny; jeśli

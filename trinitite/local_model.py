@@ -15,6 +15,12 @@ DEFAULT_MODEL = "llama3.2:1b"
 DEFAULT_EMBEDDING_MODEL = "nomic-embed-text"
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+NO_TOOLS_INSTRUCTION = (
+    "This model cannot call tools. Do not claim to search the map, plan routes, "
+    "save reports, or perform other tool actions. Answer only from the provided "
+    "local passages or general knowledge, and state when a requested action "
+    "cannot be performed."
+)
 
 
 class LocalModelError(RuntimeError):
@@ -59,6 +65,7 @@ class OllamaChatModel:
         self.base_url = self._validate_base_url(configured_url)
         self.timeout = timeout
         self._opener = build_opener(_NoRedirectHandler())
+        self._supports_tools: bool | None = None
 
     @staticmethod
     def _validate_base_url(url: str) -> str:
@@ -228,15 +235,37 @@ class OllamaChatModel:
     def chat(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
     ) -> dict[str, Any]:
-        response = self._request_json(
-            "/api/chat",
-            payload={
-                "model": self.model,
-                "messages": messages,
-                "tools": tools,
-                "stream": False,
-            },
-        )
+        request_messages = messages
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "messages": request_messages,
+            "stream": False,
+        }
+        if tools and self._supports_tools is not False:
+            payload["tools"] = tools
+        elif self._supports_tools is False:
+            request_messages = _add_no_tools_instruction(messages)
+            payload["messages"] = request_messages
+
+        try:
+            response = self._request_json("/api/chat", payload=payload)
+        except LocalModelError as error:
+            if not tools or "does not support tools" not in str(error).casefold():
+                raise
+            self._supports_tools = False
+            request_messages = _add_no_tools_instruction(messages)
+            response = self._request_json(
+                "/api/chat",
+                payload={
+                    "model": self.model,
+                    "messages": request_messages,
+                    "stream": False,
+                },
+            )
+        else:
+            if tools:
+                self._supports_tools = True
+
         message = response.get("message")
         if not isinstance(message, dict):
             raise LocalModelError("Ollama response is missing its message.")
@@ -244,4 +273,19 @@ class OllamaChatModel:
         tool_calls = message.get("tool_calls", [])
         if not isinstance(content, str) or not isinstance(tool_calls, list):
             raise LocalModelError("Ollama returned an invalid message.")
-        return {"content": content, "tool_calls": tool_calls}
+        return {
+            "content": content,
+            "tool_calls": tool_calls,
+            "tools_supported": self._supports_tools,
+        }
+
+
+def _add_no_tools_instruction(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    result = [dict(message) for message in messages]
+    if result and result[0].get("role") == "system":
+        content = result[0].get("content")
+        if isinstance(content, str):
+            result[0]["content"] = f"{content}\n\n{NO_TOOLS_INSTRUCTION}"
+            return result
+    result.insert(0, {"role": "system", "content": NO_TOOLS_INSTRUCTION})
+    return result

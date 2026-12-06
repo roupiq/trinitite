@@ -81,6 +81,37 @@ class PrototypeTests(unittest.TestCase):
         self.assertNotIn("Źródła lokalne:", response)
         self.assertIsNotNone(model.messages)
 
+    def test_agent_warns_when_model_cannot_call_tools(self):
+        async def authorize_report(call_id, report):
+            return False
+
+        async def on_tool_update(call_id, name, arguments, result, status):
+            pass
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            agent = CrisisAgent(
+                LocalKnowledgeBase(Path(temporary_directory)),
+                model=SequenceModel(
+                    [
+                        {
+                            "content": "General answer.",
+                            "tools_supported": False,
+                        }
+                    ]
+                ),
+            )
+
+            response = asyncio.run(
+                agent.answer(
+                    "Question",
+                    authorize_report=authorize_report,
+                    on_tool_update=on_tool_update,
+                )
+            )
+
+        self.assertIn("nie obsługuje wywołań narzędzi", response)
+        self.assertIn("nie zostały sprawdzone ani wykonane", response)
+
     def test_agent_keeps_citations_when_local_files_match(self):
         async def authorize_report(call_id, report):
             return False

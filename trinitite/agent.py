@@ -516,6 +516,12 @@ class CrisisAgent:
                 if route_results:
                     route_summaries = [_format_route_result(route) for route in route_results]
                     answer = "\n\n".join(part for part in [answer, *route_summaries] if part)
+                if response.get("tools_supported") is False:
+                    tool_summaries.append(
+                        "Uwaga: ten model nie obsługuje wywołań narzędzi. "
+                        "Wyszukiwanie lokalne wykonano, ale trasy i inne działania "
+                        "wymagające narzędzi nie zostały sprawdzone ani wykonane."
+                    )
                 if tool_summaries:
                     answer = "\n\n".join(
                         part for part in [answer, *tool_summaries] if part

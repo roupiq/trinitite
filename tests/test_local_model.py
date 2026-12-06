@@ -1,5 +1,7 @@
 import json
 import unittest
+from io import BytesIO
+from urllib.error import HTTPError
 from unittest.mock import Mock, patch
 
 from trinitite.local_model import LocalModelError, OllamaChatModel
@@ -51,6 +53,57 @@ class LocalModelTests(unittest.TestCase):
         self.assertEqual(payload["tools"], tools)
         self.assertFalse(payload["stream"])
         self.assertEqual(response["tool_calls"], [tool_call])
+        self.assertTrue(response["tools_supported"])
+
+    def test_chat_retries_without_tools_when_model_rejects_them(self):
+        opener = Mock()
+        opener.open.side_effect = [
+            HTTPError(
+                "http://127.0.0.1:11434/api/chat",
+                400,
+                "Bad Request",
+                {},
+                BytesIO(
+                    b'{"error":"bielik does not support tools"}'
+                ),
+            ),
+            FakeResponse({"message": {"content": "Answer"}}),
+        ]
+        messages = [
+            {"role": "system", "content": "Use local tools when needed."},
+            {"role": "user", "content": "Question"},
+        ]
+
+        with patch("trinitite.local_model.build_opener", return_value=opener):
+            model = OllamaChatModel(model="bielik")
+            response = model.chat(messages, [{"type": "function"}])
+
+        self.assertEqual(response["content"], "Answer")
+        self.assertFalse(response["tools_supported"])
+        self.assertEqual(opener.open.call_count, 2)
+        first_payload = json.loads(opener.open.call_args_list[0].args[0].data)
+        retry_payload = json.loads(opener.open.call_args_list[1].args[0].data)
+        self.assertIn("tools", first_payload)
+        self.assertNotIn("tools", retry_payload)
+        self.assertIn("cannot call tools", retry_payload["messages"][0]["content"])
+        self.assertIn("Use local tools when needed.", messages[0]["content"])
+
+    def test_chat_does_not_retry_unrelated_http_errors(self):
+        opener = Mock()
+        opener.open.side_effect = HTTPError(
+            "http://127.0.0.1:11434/api/chat",
+            400,
+            "Bad Request",
+            {},
+            BytesIO(b'{"error":"invalid request"}'),
+        )
+
+        with patch("trinitite.local_model.build_opener", return_value=opener):
+            model = OllamaChatModel(model="bielik")
+            with self.assertRaisesRegex(LocalModelError, "invalid request"):
+                model.chat([{"role": "user", "content": "Question"}], [{"type": "function"}])
+
+        self.assertEqual(opener.open.call_count, 1)
 
     def test_remote_ollama_url_is_rejected(self):
         with self.assertRaises(LocalModelError):
