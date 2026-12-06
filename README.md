@@ -1,10 +1,29 @@
 # Trinitite
 
+**Repozytorium z kodem źródłowym:** https://github.com/roupiq/trinitite
+
 Podczas kryzysu dostęp do sieci i rozproszonych instrukcji może być ograniczony.
 Trinitite to lokalny asystent kryzysowy, który przeszukuje przygotowane wcześniej
 materiały, pokazuje cytowane źródła i udostępnia mapę oraz planowanie tras dla
 Warszawy. Interfejs działa lokalnie; po pobraniu modelu, dokumentów i danych mapy
 podstawowe funkcje mogą być używane bez połączenia z Internetem.
+
+## Uruchomienie w skrócie
+
+Pełna instrukcja instalacji zależności znajduje się niżej. W systemie Linux/WSL,
+po przygotowaniu środowiska, Ollama oraz lokalnych materiałów i danych mapy:
+
+```sh
+make setup
+make model-bielik-4.5b
+make sync-gov
+make map
+TRINITITE_MODEL=SpeakLeash/bielik-4.5b-v3.0-instruct:Q8_0 make ui
+```
+
+Interfejs otwiera się pod `http://127.0.0.1:8000`. Model Bielik 4.5B Q8 zajmuje
+około 5,1 GB; `make sync-gov` wymaga Internetu. Do uruchomienia wystarczy też
+inny model opisany w sekcji „Wybór modelu Ollama”.
 
 ## Zakres prototypu
 
