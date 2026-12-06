@@ -50,7 +50,22 @@ class LocalModelTests(unittest.TestCase):
         self.assertEqual(payload["messages"], messages)
         self.assertEqual(payload["tools"], tools)
         self.assertFalse(payload["stream"])
+        self.assertNotIn("think", payload)
         self.assertEqual(response["tool_calls"], [tool_call])
+
+    def test_qwen3_chat_disables_slow_thinking_mode(self):
+        opener = Mock()
+        opener.open.return_value = FakeResponse(
+            {"message": {"content": "Cześć", "tool_calls": []}}
+        )
+
+        with patch("trinitite.local_model.build_opener", return_value=opener):
+            OllamaChatModel(model="qwen3:1.7b").chat(
+                [{"role": "user", "content": "Cześć"}], []
+            )
+
+        payload = json.loads(opener.open.call_args.args[0].data)
+        self.assertFalse(payload["think"])
 
     def test_remote_ollama_url_is_rejected(self):
         with self.assertRaises(LocalModelError):

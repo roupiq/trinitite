@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import mimetypes
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,6 +15,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from trinitite.agent import ChatModel, CrisisAgent
+from trinitite.govpl import load_sources
 from trinitite.knowledge import LocalKnowledgeBase, SearchResult
 from trinitite.local_model import LocalModelError, OllamaChatModel
 from trinitite.routing import RoutePlanningError, WarsawRouter
@@ -25,6 +27,7 @@ DEFAULT_OSM_MAP = ROOT / "data" / "osm" / "warsaw_drive.json.gz"
 MAX_REQUEST_BYTES = 16_384
 MAX_QUERY_LENGTH = 500
 MAX_SOURCE_BYTES = 20 * 1024 * 1024
+LOGGER = logging.getLogger(__name__)
 
 
 class _NoRedirectHandler(HTTPRedirectHandler):
@@ -78,10 +81,13 @@ def make_server(
     port: int = 8000,
     model: ChatModel | None = None,
     router: WarsawRouter | None = None,
+    allowed_source_urls: set[str] | None = None,
 ) -> ThreadingHTTPServer:
     """Create a loopback-only server for the UI and local search API."""
     data_directory = data_directory.resolve()
     ui_directory = ui_directory.resolve()
+    if allowed_source_urls is None:
+        allowed_source_urls = set(load_sources(ROOT / "config" / "govpl_sources.txt"))
     if not ui_directory.is_dir():
         raise FileNotFoundError(f"UI directory does not exist: {ui_directory}")
 
@@ -113,12 +119,15 @@ def make_server(
 
         def _send_json(self, status: int, payload: dict[str, Any]) -> None:
             body = _json_bytes(payload)
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+                LOGGER.debug("Client disconnected before receiving the response.")
 
         def _search_results(self, query: str) -> list[dict[str, str]]:
             if not query.strip():
@@ -203,7 +212,10 @@ def make_server(
                     return
 
                 source_url = knowledge.source_url(source_path)
-                if source_url and _source_is_online(source_url):
+                if (
+                    source_url in allowed_source_urls
+                    and _source_is_online(source_url)
+                ):
                     self.send_response(302)
                     self.send_header("Location", source_url)
                     self.send_header("Cache-Control", "no-store")
@@ -230,7 +242,14 @@ def make_server(
                         "style-src 'unsafe-inline' https:; base-uri 'none'",
                     )
                 self.end_headers()
-                self.wfile.write(content)
+                try:
+                    self.wfile.write(content)
+                except (
+                    BrokenPipeError,
+                    ConnectionAbortedError,
+                    ConnectionResetError,
+                ):
+                    LOGGER.debug("Client disconnected while receiving a source file.")
                 return
             if parsed.path == "/api/map":
                 if not router.available:

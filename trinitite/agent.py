@@ -218,11 +218,11 @@ class CrisisAgent:
         on_tool_update: ToolUpdateCallback,
         on_model_request: ModelRequestCallback | None = None,
     ) -> str:
+        if not query.strip():
+            return "Wpisz pytanie lub opis sytuacji."
         model = self.model
         if model is None:
             raise LocalModelError("Lokalny model nie został skonfigurowany.")
-        if not query.strip():
-            return "Wpisz pytanie lub opis sytuacji."
         try:
             max_tool_rounds, max_tool_calls = tool_limits()
         except ValueError as error:
@@ -263,8 +263,14 @@ class CrisisAgent:
                     result = json.dumps({"error": str(error)}, ensure_ascii=False)
                 else:
                     try:
+                        embedding_model_id = getattr(model, "embedding_model", None)
+                        if not isinstance(embedding_model_id, str):
+                            embedding_model_id = None
                         results = await asyncio.to_thread(
-                            self.knowledge.search_semantic, search_query, model.embed
+                            self.knowledge.search_semantic,
+                            search_query,
+                            model.embed,
+                            embedding_model_id=embedding_model_id,
                         )
                     except ValueError as error:
                         raise LocalModelError(str(error)) from error

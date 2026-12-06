@@ -23,4 +23,4 @@ if ! "$PYTHON" -m venv "$VENV_DIR"; then
 fi
 "$VENV_DIR/bin/python" -m pip install --editable "$ROOT_DIR"
 
-printf '\nSetup complete. Build a wheel with `make build` or run the UI with `make ui`.\n'
+printf '\nEnvironment setup complete.\n'

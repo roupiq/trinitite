@@ -5,3 +5,247 @@ https://www.gov.pl/web/poradnikbezpieczenstwa/dlugotrwaly-brak-pradu-blackout
 https://www.gov.pl/web/poradnikbezpieczenstwa/powodz
 https://www.gov.pl/web/poradnikbezpieczenstwa/ewakuacja
 https://www.gov.pl/attachment/fa491036-8872-457c-95e4-d1292e4a8203
+
+# ==============================================================================
+# KATEGORIA 1: LOKALNY ASYSTENT PROCEDUR RATUNKOWYCH I TECHNICZNYCH
+# Zestawienie publicznych źródeł do pobrania i indeksowania w lokalnym RAG-u
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 1. MEDYCYNA RATUNKOWA, URAZOWA I OPIEKA BEZ EWAKUACJI
+# ------------------------------------------------------------------------------
+
+# KG PSP - Zasady organizacji ratownictwa medycznego w KSRG (edycja 2026, PDF)
+https://remiza.pl/wp-content/uploads/2026/03/ZASADY-MED-KSRG-2026.pdf
+
+# Polska Rada Resuscytacji (PRC) - Wytyczne resuscytacji 2025 (strona z plikami PDF)
+https://www.prc.krakow.pl/wytyczne-2025/
+
+# Europejska Rada Resuscytacji (ERC) - Oficjalne wytyczne
+https://www.cprguidelines.eu/
+
+# Deployed Medicine / TCCC - Wytyczne medycyny taktycznej i urazowej (MARCH-PAWS)
+https://deployedmedicine.com/market/11
+
+# Prolonged Field Care (PFC) - Kompletny zbiór wytycznych klinicznych (PDF)
+https://prolongedfieldcare.org/wp-content/uploads/2022/05/All-PFC-CPGs.pdf
+
+# MSF (Lekarze bez Granic) - Clinical Guidelines: Diagnosis and Treatment Manual (PDF)
+https://medicalguidelines.msf.org/sites/default/files/pdf/guideline-170-en-2022-10-26.pdf
+
+# MSF (Lekarze bez Granic) - Essential Drugs (wersja online / eksport)
+https://medicalguidelines.msf.org/en/viewport/EssDr/english/essential-drugs-16682376.html
+
+# MSF - Essential Drugs (bezpośredni PDF, wydanie archiwalne)
+https://www.rotarydoctors.se/wp-content/uploads/MSF-Essential-Drugs-English.pdf
+
+# WHO - Basic Emergency Care (BEC): podejście do stanów nagłych w ograniczonych zasobach (PDF)
+https://hlh.who.int/docs/librariesprovider4/hlh-documents/who-icrc-basic-emergency-care.pdf?sfvrsn=4460e22e_5
+
+# Hesperian Health Guides - Where There Is No Doctor (kompletny PDF)
+http://www.frankshospitalworkshop.com/organisation/biomed_documents/Where%20there%20is%20no%20Doctor%20-%20David%20Werner.pdf
+
+# Hesperian Health Guides - Where There Is No Dentist (kompletny PDF)
+https://jlmissouri.com/wp-content/uploads/2013/03/Where-There-Is-No-Dentist.pdf
+
+# Wilderness Medical Society (WMS) - Pełna kolekcja wytycznych (hipotermia, oparzenia, woda, urazy)
+https://wms.org/WMS/WMS/Research/WEM/CPG.aspx
+
+# ------------------------------------------------------------------------------
+# 2. PROTOKOŁY BEZPIECZEŃSTWA, HAZMAT I CBRN
+# ------------------------------------------------------------------------------
+
+# PHMSA / DOT - Emergency Response Guidebook (ERG 2024, PDF)
+https://www.phmsa.dot.gov/sites/phmsa.dot.gov/files/2024-04/ERG2024-Eng-Web-a.pdf
+
+# NOAA - CAMEO Chemicals (baza substancji niebezpiecznych i macierz reaktywności, dostępna też offline)
+https://cameochemicals.noaa.gov/
+https://response.restoration.noaa.gov/oil-and-chemical-spills/chemical-spills/chemical-reactivity-worksheet
+
+# CDC / NIOSH - Pocket Guide to Chemical Hazards (baza online + wersja PDF do pobrania)
+https://www.cdc.gov/niosh/npg/default.html
+https://www.cdc.gov/niosh/publications/numbered/2005-149.html
+
+# KG PSP - Zasady organizacji ratownictwa chemicznego i ekologicznego w KSRG (PDF)
+http://kppsp.parczew.pl/wp-content/uploads/2023/03/Zasady_organizacji_ratownictwa_chemiczno-ekologicznego_w_ksrg.pdf
+
+# KG PSP - Wykaz zasad obowiązujących w KSRG (m.in. ratownictwo techniczne - Gov.pl)
+https://www.gov.pl/web/kppsp-zuromin/wykaz-wazniejszych-zasad-obowiazujacych-w-ksrg
+
+# DHS / FEMA - Field Guide for Building Stabilization and Shoring Techniques (ocena i stabilizacja budynków, PDF)
+https://www.dhs.gov/xlibrary/assets/st/st-120108-final-shoring-guidebook.pdf
+
+# IAEA - Manual for First Responders to a Radiological Emergency (PDF)
+https://www-pub.iaea.org/mtcd/publications/pdf/epr_firstresponder_web.pdf
+
+# ------------------------------------------------------------------------------
+# 3. TECHNIKA, ZASILANIE, WODA I ŁĄCZNOŚĆ
+# ------------------------------------------------------------------------------
+
+# Appropedia - Encyklopedia technologii awaryjnych i off-grid (online + katalog paczek .zim w Kiwix)
+https://www.appropedia.org/
+https://library.kiwix.org/
+
+# Victron Energy - Wiring Unlimited (instalacje 12/24/48V, przekroje kabli, akumulatory, PDF)
+https://www.victronenergy.com/upload/documents/The_Wiring_Unlimited_book/43562-Wiring_Unlimited-pdf-en.pdf
+
+# CDC & US EPA - Emergency Disinfection of Drinking Water (tabele chlorowania i gotowania)
+https://www.cdc.gov/water-emergency/about/index.html
+https://www.epa.gov/ground-water-and-drinking-water/emergency-disinfection-drinking-water
+
+# WHO - Guidelines for Drinking-water Quality (4. edycja z uzupełnieniami, PDF)
+https://iris.who.int/server/api/core/bitstreams/c60cc28e-defe-45ed-b157-71fdd43902bf/content
+
+# US Army - TC 4-02.3 (dawniej FM 21-10) Field Hygiene and Sanitation (PDF)
+https://www.kansastag.gov/DocumentCenter/View/707/TC-4-023-Field-Hygiene-and-Sanitation-dated-May-2015-PDF
+
+# US Army - TM 9-6115-671-14 (przykładowy podręcznik serwisowy polowych agregatów prądotwórczych, PDF)
+https://www.govinfo.gov/content/pkg/GOVPUB-D101-PURL-LPS37164/pdf/GOVPUB-D101-PURL-LPS37164.pdf
+
+# iFixit - Baza instrukcji naprawczych krok po kroku (również dostępna jako paczka .zim w Kiwix)
+https://www.ifixit.com/
+
+# IARU Region 1 - Emergency Telecommunications Guide & procedury łączności kryzysowej
+https://www.iaru-r1.org/about-us/committees-and-working-groups/emcomm/emergency-operating-procedures/
+
+# ARRL - ARES Field Resources Manual (łączność awaryjna, formularze, anteny, PDF)
+https://www.arrl.org/files/file/Public%20Service/ARES/ARESFieldResourcesManual_rev10-2019.pdf
+
+# ==============================================================================
+# KATEGORIA 2: INTELIGENTNY KWATERMISTRZ
+# Normy zużycia, racjonowanie, trwałość zapasów, paliwo i logistyka magazynowa
+# (Uwaga: bieżące stany magazynowe trzymaj w bazie SQL, a te źródła w RAG-u)
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 1. NORMY ŻYWIENIOWE, WODA I PRZECHOWYWANIE ŻYWNOŚCI
+# ------------------------------------------------------------------------------
+
+# The Sphere Handbook (Podręcznik Sfery) - standardy humanitarne: woda (l/os./dzień), 2100 kcal, schronienie (PDF, EN)
+https://sphere-standards-media.s3.eu-central-1.amazonaws.com/app/uploads/2026/07/02150526/Sphere-Handbook-2018-EN.pdf
+
+# NIZP PZH - Normy żywienia dla populacji Polski (zapotrzebowanie na kcal, makroskładniki i wodę wg wieku i płci, PDF)
+https://www.pzh.gov.pl/wp-content/uploads/2025/01/normy-02.01.pdf
+
+# WFP (World Food Programme) - Emergency Field Operations Pocketbook (planowanie racji i koszyka żywnościowego, PDF)
+https://www.unicef.org/emerg/files/WFP_manual.pdf
+
+# USDA FoodData Central - Otwarte zbiory danych (CSV/JSON) z kalorycznością i składem produktów spożywczych
+https://fdc.nal.usda.gov/download-datasets
+
+# FoodSafety.gov - Cold Food Storage Chart (czasy bezpiecznego przechowywania żywności w lodówce i zamrażarce, HTML + PDF)
+https://www.foodsafety.gov/food-safety-charts/cold-food-storage-charts
+https://www.foodsafety.gov/print/pdf/node/15?id=foo-bar-baz
+
+# FEMA / American Red Cross - Food and Water in an Emergency (racjonowanie, rotacja zapasów, alternatywne źródła wody, PDF)
+https://www.redcross.org/content/dam/redcross/atg/PDF_s/Preparedness___Disaster_Recovery/Disaster_Preparedness/Food_Safety/Food_and_Water-English.revised_7-09.pdf
+
+# ------------------------------------------------------------------------------
+# 2. LOGISTYKA MEDYCZNA, LEKI I ŁAŃCUCH CHŁODNICZY
+# ------------------------------------------------------------------------------
+
+# WHO - Interagency Emergency Health Kit (IEHK) 2024 (gotowe kalkulacje leków i opatrunków na 1000 i 10 000 osób / 3 mies.)
+https://www.who.int/emergencies/emergency-health-kits/interagency-emergency-health-kit
+https://www.unicef.org/supply/media/24426/file/IEHK-2024-Information-Note-2025.pdf
+
+# WHO - Interagency Emergency Health Kit (szczegółowa lista ilościowa leków i sprzętu, PDF)
+https://iris.who.int/server/api/core/bitstreams/dbbdff4a-d468-4006-8ad3-43653f407143/content
+
+# MSF (Lekarze bez Granic) - Essential Drugs (dawkowanie, zamienniki leków i warunki przechowywania)
+https://medicalguidelines.msf.org/en/viewport/EssDr/english/essential-drugs-16682376.html
+
+# WHO - Temperature Sensitivity of Vaccines (łańcuch chłodniczy, stabilność cieplna leków i szczepionek bez zasilania, PDF)
+https://cdn.who.int/media/docs/default-source/immunization/supply-chain/temperature-sensitivity-of-vaccines.pdf?sfvrsn=d1a6e207_7
+https://iris.who.int/bitstreams/e142b773-3997-40b2-975a-c9a1f92fed68/download
+
+# USAID / JSI - The Logistics Handbook (wzory na zapas bezpieczeństwa, punkty zamawiania, wskaźniki zużycia AMC, PDF)
+https://ghsupplychain.org/sites/default/files/2019-07/Logistics%20Handbook.pdf
+
+# ------------------------------------------------------------------------------
+# 3. PALIWO, ENERGIA I ZARZĄDZANIE MAGAZYNEM (FIFO / FEFO)
+# ------------------------------------------------------------------------------
+
+# Logistics Cluster - Logistics Operational Guide (LOG) (zarządzanie magazynem, FIFO/FEFO, karty magazynowe, paliwo)
+https://log.logcluster.org/en
+
+# UNHCR / WFP / FAO - Safe Access to Fuel and Energy (SAFE) (normy zużycia paliwa do gotowania i ogrzewania w kryzysie)
+https://data.unhcr.org/en/documents/details/92553
+
+# Tabele spalania generatorów diesla (l/h i gal/h przy obciążeniu 25%, 50%, 75%, 100% - do prognozowania zapasów paliwa)
+https://generatorsource.com/tools-info/fuel-consumption-charts/
+https://www.powerpackgenerator.com/news/diesel-generator-fuel-consumption-chart.html
+
+# ==============================================================================
+# KATEGORIA 3: LOKALNY KOORDYNATOR (SMART DISPATCHER)
+# Dowodzenie, zarządzanie punktem ewakuacyjnym, triage i normy zmęczenia
+# (Uwaga: grafiki, kwalifikacje i logi godzin trzymaj w bazie SQL, a te źródła w RAG-u)
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 1. DOWODZENIE, ROLE I ZARZĄDZANIE PUNKTEM EWAKUACYJNYM
+# ------------------------------------------------------------------------------
+
+# FEMA - ICS Field Operations Guide (operacyjne checklisty dowodzenia, role, span of control, PDF)
+https://www.usfa.fema.gov/downloads/pdf/publications/field_operations_guide.pdf
+
+# FEMA - NIMS ICS Forms Booklet (gotowe formularze przydziału zadań ICS 204, ewidencji zasobów ICS 211, PDF)
+https://training.fema.gov/emiweb/is/icsresource/assets/ics%20forms/nims%20ics%20forms%20booklet%20(v3).pdf
+
+# FEMA - ICS Training Reference Guide (struktura dowodzenia i rozpiętość kierowania, PDF)
+https://training.fema.gov/emiweb/is/icsresource/assets/ics_training_reference_guide.pdf
+
+# FEMA - CERT Basic Training Instructor Guide (organizacja cywilnych zespołów wolontariuszy bez służb, PDF)
+https://www.fema.gov/sites/default/files/2020-07/fema_cert-basic-training-instructor-guide-compiled_102815.pdf
+
+# CCCM Cluster (NRC / IOM / UNHCR) - Camp Management Toolkit (zarządzanie punktem ewakuacyjnym i strefami, PDF)
+https://cmtoolkit.org/sites/default/files/2021-07/CMT_2015_Portfolio_compressed.pdf
+
+# NVOAD / FEMA - Managing Spontaneous Volunteers in Times of Disaster (weryfikacja i przydział wolontariuszy, PDF)
+http://www.cert-la.com/downloads/education/english/ManagingSpontaneousVol.pdf
+
+# FEMA G0489 - Management of Spontaneous Volunteers in Disasters Student Manual (szczegółowe procedury, PDF)
+https://www.pa.gov/content/dam/copapwp-pagov/en/pema/documents/preparedness/training-exercises/for-students/student-manuals/g0489/documents/g0489-student-manual.pdf
+
+# UNHCR - Emergency Handbook (modułowe instrukcje koordynacji punktów recepcyjnych)
+https://emergency.unhcr.org/
+
+# ------------------------------------------------------------------------------
+# 2. PRIORYTETYZACJA INCYDENTÓW I SEGREGACJA (TRIAGE)
+# ------------------------------------------------------------------------------
+
+# CHEMM / HHS - Algorytm START (segregacja poszkodowanych dorosłych - drzewa decyzyjne)
+https://chemm.hhs.gov/incident-primer/triage/start-triage
+
+# CHEMM / HHS - Algorytm JumpSTART (segregacja pediatryczna)
+https://chemm.hhs.gov/incident-primer/triage/jumpstart-triage
+
+# CHEMM / HHS - Algorytm SALT (Sort, Assess, Lifesaving Interventions, Treat & Transport)
+https://chemm.hhs.gov/incident-primer/triage/salt-triage
+
+# KG PSP - Zasady organizacji ratownictwa medycznego w KSRG (m.in. zdarzenia masowe i segregacja, PDF)
+https://remiza.pl/wp-content/uploads/2026/03/ZASADY-MED-KSRG-2026.pdf
+
+# FEMA - IS-806: ESF #6 Mass Care, Emergency Assistance, Housing, and Human Services (priorytety w schroniskach, PDF)
+https://training.fema.gov/emiweb/is/is806/student%20manual.pdf
+
+# ------------------------------------------------------------------------------
+# 3. ZARZĄDZANIE ZMĘCZENIEM, ROTACJĄ ZMIAN I STRESEM
+# ------------------------------------------------------------------------------
+
+# USFA / FEMA - Emergency Incident Rehabilitation (FA-314, oparte na NFPA 1584: limity pracy, przerwy, nawodnienie, PDF)
+https://www.usfa.fema.gov/downloads/pdf/publications/fa_314.pdf
+
+# CDC / NIOSH - Emergency Responder Health Monitoring and Surveillance (ERHMS Primer 2025 - monitorowanie zmęczenia, PDF)
+https://www.cdc.gov/niosh/docs/2025-107/pdfs/2025-107.pdf
+
+# WHO - Pierwsza Pomoc Psychologiczna (PPP): Przewodnik dla pracowników w terenie (wersja POLSKA, PDF)
+https://zapobiegajmysamobojstwom.pl/wp-content/uploads/2022/03/WHOEURO22237325373256397pol.pdf
+
+# WHO - Psychological First Aid: Guide for Field Workers (wersja angielska, PDF)
+https://iris.who.int/bitstreams/e7e129fb-b306-496d-84a5-67bb70abc130/download
+
+# IFRC (Czerwony Krzyż) - Troska o wolontariuszy (Caring for Volunteers Toolkit, wersja POLSKA, PDF)
+https://mhpsshub.org/wp-content/uploads/2024/06/06_Caring_for_Volunteers_A_psychological_Support_Toolkit_PL_final.pdf
+
+# IFRC - Guidelines for Caring for Staff and Volunteers in Crises (buddy system, rotacja, wypalenie, PDF)
+https://mhpsshub.org/wp-content/uploads/2020/01/Guidelines-for-supporting-volunteers-2.pdf

@@ -97,6 +97,7 @@ class UIServerTests(unittest.TestCase):
             data_directory=self.data_directory,
             model=self.model,
             router=self.router,
+            allowed_source_urls={"https://www.gov.pl/web/rcb/blackout"},
             port=0,
         )
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)

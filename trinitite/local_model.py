@@ -228,14 +228,17 @@ class OllamaChatModel:
     def chat(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
     ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "tools": tools,
+            "stream": False,
+        }
+        if self.model.partition(":")[0].casefold() == "qwen3":
+            payload["think"] = False
         response = self._request_json(
             "/api/chat",
-            payload={
-                "model": self.model,
-                "messages": messages,
-                "tools": tools,
-                "stream": False,
-            },
+            payload=payload,
         )
         message = response.get("message")
         if not isinstance(message, dict):
