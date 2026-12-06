@@ -16,6 +16,9 @@ class FakeModel:
         self.tools = tools
         return {"content": "Odpowiedź lokalnego modelu.", "tool_calls": []}
 
+    def embed(self, texts):
+        return [[1.0, 0.0] for _ in texts]
+
 
 class ACPServerTests(unittest.TestCase):
     def test_initialize_and_session_new_follow_acp_v1(self):

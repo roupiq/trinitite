@@ -58,7 +58,7 @@
               <textarea id="chat-input" rows="1" placeholder="Describe the situation or ask a question…" required></textarea>
               <div class="composer-footer">
                 <span><span class="composer-lock">▣</span> Stays on this device</span>
-                <button class="send-button" type="submit">Send <span>↑</span></button>
+                <button class="send-button" type="submit">Send <span class="send-shortcut">enter</span><span aria-hidden="true">↑</span></button>
               </div>
             </form>
           </section>
@@ -132,7 +132,7 @@
               <div class="preview-topline"><span>ARTICLE PREVIEW</span><button id="article-open" type="button" aria-label="Open full article" disabled>↗</button></div>
               <h3 id="article-title">No article selected</h3>
               <p id="article-excerpt">Choose a search result to inspect the passage returned by local search.</p>
-              <div class="article-source"><span class="document-icon">▤</span><span><strong id="article-source">Local file</strong><small>Shown as a text excerpt</small></span></div>
+              <div class="article-source"><span class="document-icon">▤</span><span><a id="article-source" class="article-source-link" target="_blank" rel="noopener noreferrer">Local file</a><small>Shown as a text excerpt</small></span></div>
             </article>
             <div class="library-footer"><span class="library-check">✓</span> Articles stored on this device</div>
           </aside>

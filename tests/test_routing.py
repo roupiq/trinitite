@@ -231,6 +231,9 @@ class WarsawRouterTests(unittest.TestCase):
                     }
                 return {"content": "Punkt A jest na mapie.", "tool_calls": []}
 
+            def embed(self, texts):
+                return [[1.0, 0.0] for _ in texts]
+
         model = MapModel()
         agent = CrisisAgent(
             LocalKnowledgeBase(self.root / "empty-knowledge"),
@@ -309,6 +312,9 @@ class WarsawRouterTests(unittest.TestCase):
                         ],
                     }
                 return {"content": "Nie zapisano zgłoszenia.", "tool_calls": []}
+
+            def embed(self, texts):
+                return [[1.0, 0.0] for _ in texts]
 
         agent = CrisisAgent(
             LocalKnowledgeBase(self.root / "empty-knowledge"),

@@ -147,6 +147,9 @@ PermissionCallback = Callable[[str, str], Awaitable[bool]]
 ToolUpdateCallback = Callable[
     [str, str, dict[str, Any], str | None, str], Awaitable[None]
 ]
+ModelRequestCallback = Callable[
+    [list[dict[str, Any]], list[dict[str, Any]]], Awaitable[None]
+]
 
 
 class ChatModel(Protocol):
@@ -213,6 +216,7 @@ class CrisisAgent:
         on_tool_update: ToolUpdateCallback,
         authorize_change: PermissionCallback | None = None,
         history: list[dict[str, str]] | None = None,
+        on_model_request: ModelRequestCallback | None = None,
     ) -> str:
         if not query.strip():
             return "Wpisz pytanie lub opis sytuacji."
@@ -258,16 +262,15 @@ class CrisisAgent:
                     status = "failed"
                     result = json.dumps({"error": str(error)}, ensure_ascii=False)
                 else:
-                    try:
-                        embedding_model_id = getattr(model, "embedding_model", None)
-                        if not isinstance(embedding_model_id, str):
-                            embedding_model_id = None
-                        results = await asyncio.to_thread(
-                            self.knowledge.search_semantic,
-                            search_query,
-                            model.embed,
-                            embedding_model_id=embedding_model_id,
-                        )
+                    embedding_model_id = getattr(model, "embedding_model", None)
+                    if not isinstance(embedding_model_id, str):
+                        embedding_model_id = None
+                    results = await asyncio.to_thread(
+                        self.knowledge.search_semantic,
+                        search_query,
+                        model.embed,
+                        embedding_model_id=embedding_model_id,
+                    )
                     serialized_results = []
                     for result in results:
                         try:
@@ -558,7 +561,6 @@ class CrisisAgent:
                 )
             return _format_route_result(route)
 
-        initial_search = await execute_tool("search_knowledge", {"query": query})
         map_lookup_query = _extract_map_lookup_query(query)
         if map_lookup_query:
             map_result = json.loads(
@@ -581,6 +583,7 @@ class CrisisAgent:
             lines.append("Mapa nie zawiera informacji o bieżącym ruchu.")
             return "\n".join(lines)
 
+        initial_search = await execute_tool("search_knowledge", {"query": query})
         context = (
             "Wynik obowiązkowego wyszukiwania lokalnego:\n"
             f"{initial_search}\n"
@@ -596,6 +599,8 @@ class CrisisAgent:
         ]
 
         for round_index in range(max_tool_rounds):
+            if on_model_request is not None:
+                await on_model_request(messages, TOOL_SCHEMAS)
             response = await asyncio.to_thread(
                 self.model.chat, messages, TOOL_SCHEMAS
             )

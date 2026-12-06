@@ -41,6 +41,12 @@ class FakeModel:
         self.messages.append(messages)
         return {"content": "Keep clear of damaged power lines. [S1]"}
 
+    def embed(self, texts):
+        return [
+            [0.0, 1.0] if "alien" in text.casefold() else [1.0, 0.0]
+            for text in texts
+        ]
+
 
 class FakeRouter:
     available = True
@@ -52,7 +58,13 @@ class FakeRouter:
         return {
             "attribution": "© OpenStreetMap contributors",
             "bbox": {"south": 52.0, "west": 21.0, "north": 52.1, "east": 21.1},
-            "roads": [],
+            "roads": [
+                {
+                    "highway": "residential",
+                    "name": ["Test Street"],
+                    "coordinates": [[52.0, 21.0], [52.01, 21.01]],
+                }
+            ],
         }
 
     def plan_route(self, origin, destination, *, avoid_roads=None):
@@ -150,6 +162,10 @@ class UIServerTests(unittest.TestCase):
 
     def test_chat_uses_local_model_with_retrieved_passages(self):
         self.model.available = True
+        (self.data_directory / "blackout.json").write_text(
+            '{"url":"https://www.gov.pl/web/rcb/blackout"}',
+            encoding="utf-8",
+        )
 
         status, response = self._json_request(
             "/api/chat", method="POST", payload={"message": "blackout torch"}
@@ -165,6 +181,23 @@ class UIServerTests(unittest.TestCase):
         self.assertIn('"citation": "[S1]"', self.model.messages[0][0]["content"])
         self.assertIn('"source": "blackout.txt"', self.model.messages[0][0]["content"])
         self.assertNotIn(str(self.data_directory), self.model.messages[0][0]["content"])
+        process = response["process"]
+        self.assertEqual(process["question"], "blackout torch")
+        self.assertTrue(
+            any(event["type"] == "model_request" for event in process["events"])
+        )
+        self.assertEqual(response["articles"][0]["citation"], "[S1]")
+        self.assertEqual(
+            response["articles"][0]["source_url"],
+            "https://www.gov.pl/web/rcb/blackout",
+        )
+        search_event = next(
+            event
+            for event in process["events"]
+            if event["type"] == "tool" and event["name"] == "search_knowledge"
+        )
+        self.assertEqual(search_event["status"], "completed")
+        self.assertIn('"citation": "[S1]"', search_event["result"])
 
     def test_chat_answers_without_local_sources_and_discloses_the_fallback(self):
         self.model.available = True
@@ -181,10 +214,18 @@ class UIServerTests(unittest.TestCase):
         self.assertTrue(self.model.messages)
 
     def test_article_search_uses_local_knowledge_files(self):
+        (self.data_directory / "blackout.json").write_text(
+            '{"url":"https://www.gov.pl/web/rcb/blackout"}',
+            encoding="utf-8",
+        )
         status, response = self._json_request("/api/articles?query=blackout")
 
         self.assertEqual(status, 200)
         self.assertEqual(response["articles"][0]["source"], "blackout.txt")
+        self.assertEqual(
+            response["articles"][0]["source_url"],
+            "https://www.gov.pl/web/rcb/blackout",
+        )
 
     def test_source_endpoint_serves_cached_local_file(self):
         with patch("trinitite.ui_server._source_is_online", return_value=False):
@@ -255,6 +296,27 @@ class UIServerTests(unittest.TestCase):
 
         payload = json.loads(gzip.decompress(compressed))
         self.assertEqual(payload["attribution"], "© OpenStreetMap contributors")
+
+    def test_map_uses_routing_graph_when_vector_tiles_are_missing(self):
+        self.map_tiles.unlink()
+
+        status, style = self._json_request("/map-style.json")
+        self.assertEqual(status, 200)
+        self.assertEqual(style["name"], "Trinitite offline routing map")
+        self.assertEqual(
+            style["sources"]["routing-roads"]["data"],
+            f"{self.base_url}/api/map.geojson",
+        )
+        self.assertNotIn("openmaptiles", style["sources"])
+
+        status, geojson = self._json_request("/api/map.geojson")
+        self.assertEqual(status, 200)
+        road = geojson["features"][0]
+        self.assertEqual(road["properties"]["name"], "Test Street")
+        self.assertEqual(
+            road["geometry"]["coordinates"],
+            [[21.0, 52.0], [21.01, 52.01]],
+        )
 
     def test_local_vector_tile_endpoint_serves_gzipped_pbf(self):
         tile_data = gzip.compress(b"test-pbf", mtime=0)

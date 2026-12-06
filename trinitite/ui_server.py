@@ -96,7 +96,94 @@ def _read_map_tile(
     return row[0] if row else None
 
 
-def _offline_map_style(tile_origin: str) -> dict[str, Any]:
+def _routing_map_geojson(snapshot: dict[str, Any]) -> dict[str, Any]:
+    features: list[dict[str, Any]] = []
+    for road in snapshot["roads"]:
+        coordinates = road.get("coordinates")
+        if not isinstance(coordinates, list) or len(coordinates) < 2:
+            continue
+        line: list[list[float]] = []
+        for coordinate in coordinates:
+            if (
+                not isinstance(coordinate, (list, tuple))
+                or len(coordinate) < 2
+                or not isinstance(coordinate[0], (int, float))
+                or not isinstance(coordinate[1], (int, float))
+            ):
+                line = []
+                break
+            latitude, longitude = coordinate[:2]
+            line.append([float(longitude), float(latitude)])
+        if len(line) < 2:
+            continue
+        names = road.get("name")
+        name = names[0] if isinstance(names, list) and names else ""
+        features.append(
+            {
+                "type": "Feature",
+                "properties": {
+                    "highway": road.get("highway", "unclassified"),
+                    "name": name if isinstance(name, str) else "",
+                },
+                "geometry": {"type": "LineString", "coordinates": line},
+            }
+        )
+    return {"type": "FeatureCollection", "features": features}
+
+
+def _offline_map_style(
+    tile_origin: str, *, vector_tiles_available: bool = True
+) -> dict[str, Any]:
+    if not vector_tiles_available:
+        return {
+            "version": 8,
+            "name": "Trinitite offline routing map",
+            "sources": {
+                "routing-roads": {
+                    "type": "geojson",
+                    "data": f"{tile_origin}/api/map.geojson",
+                }
+            },
+            "layers": [
+                {
+                    "id": "background",
+                    "type": "background",
+                    "paint": {"background-color": "#f3f1ec"},
+                },
+                {
+                    "id": "routing-roads",
+                    "type": "line",
+                    "source": "routing-roads",
+                    "layout": {
+                        "line-cap": "round",
+                        "line-join": "round",
+                    },
+                    "paint": {
+                        "line-color": [
+                            "match",
+                            ["get", "highway"],
+                            "motorway",
+                            "#e89a70",
+                            "trunk",
+                            "#e8b77c",
+                            "primary",
+                            "#f0d091",
+                            "#ffffff",
+                        ],
+                        "line-width": [
+                            "interpolate",
+                            ["linear"],
+                            ["zoom"],
+                            8,
+                            1,
+                            15,
+                            4,
+                        ],
+                    },
+                },
+            ],
+        }
+
     style = json.loads(DEFAULT_MAP_STYLE.read_text(encoding="utf-8"))
     sources = style["sources"]
     sources.pop("ne2_shaded", None)
@@ -304,10 +391,28 @@ def make_server(
                     return
                 self._send_json(200, router.map_snapshot(), compress=True)
                 return
+            if parsed.path == "/api/map.geojson":
+                if not router.available:
+                    self._send_json(
+                        503,
+                        {"error": "Warsaw's offline OSM map has not been downloaded."},
+                    )
+                    return
+                self._send_json(
+                    200,
+                    _routing_map_geojson(router.map_snapshot()),
+                    compress=True,
+                )
+                return
             if parsed.path == "/map-style.json":
                 request_host = urlsplit(f"//{self.headers['Host']}")
                 tile_origin = f"http://{request_host.hostname}:{self.server.server_port}"
-                self._send_json(200, _offline_map_style(tile_origin))
+                self._send_json(
+                    200,
+                    _offline_map_style(
+                        tile_origin, vector_tiles_available=map_tiles.is_file()
+                    ),
+                )
                 return
             if parsed.path.startswith("/vector-tiles/"):
                 parts = parsed.path.strip("/").split("/")
@@ -446,6 +551,12 @@ def make_server(
                 return
 
             routes: list[dict[str, Any]] = []
+            articles_by_citation: dict[str, dict[str, str]] = {}
+            process_events: list[dict[str, Any]] = []
+            tool_events: dict[str, dict[str, Any]] = {}
+            model_name = getattr(model, "model", "injected")
+            if not isinstance(model_name, str):
+                model_name = "injected"
 
             async def authorize_report(call_id: str, report: str) -> bool:
                 return False
@@ -457,10 +568,103 @@ def make_server(
                 result: str | None,
                 status: str,
             ) -> None:
+                event = tool_events.get(call_id)
+                if event is None:
+                    event = {
+                        "type": "tool",
+                        "name": name,
+                        "arguments": json.loads(
+                            json.dumps(arguments, ensure_ascii=False)
+                        ),
+                        "status": status,
+                        "result": result,
+                    }
+                    process_events.append(event)
+                    tool_events[call_id] = event
+                else:
+                    event["status"] = status
+                    event["result"] = result
                 if name == "plan_route" and status == "completed" and result:
                     route = json.loads(result)
                     if isinstance(route, dict):
                         routes.append(route)
+                if name == "search_knowledge" and status == "completed" and result:
+                    search_result = json.loads(result)
+                    matches = search_result.get("results")
+                    if not isinstance(matches, list):
+                        raise LocalModelError(
+                            "Agent returned invalid local search results."
+                        )
+                    for match in matches:
+                        if not isinstance(match, dict):
+                            raise LocalModelError(
+                                "Agent returned an invalid local source."
+                            )
+                        source_id = match.get("source")
+                        section = match.get("section")
+                        text = match.get("text")
+                        title = match.get("title")
+                        citation = match.get("citation")
+                        if (
+                            not isinstance(source_id, str)
+                            or not isinstance(section, str)
+                            or not isinstance(text, str)
+                            or not isinstance(title, str)
+                            or not isinstance(citation, str)
+                        ):
+                            raise LocalModelError(
+                                "Agent returned incomplete local source information."
+                            )
+                        relative_path = Path(source_id)
+                        if relative_path.is_absolute() or ".." in relative_path.parts:
+                            raise LocalModelError(
+                                "Agent returned an invalid local source identifier."
+                            )
+                        source_path = (knowledge.directory / relative_path).resolve()
+                        try:
+                            source_path.relative_to(knowledge.directory.resolve())
+                        except ValueError as error:
+                            raise LocalModelError(
+                                "Agent returned a source outside the local library."
+                            ) from error
+                        source_url = knowledge.source_url(source_path)
+                        article = _serialize_result(
+                            SearchResult(
+                                text=text,
+                                source=str(source_path),
+                                section=section,
+                                source_url=source_url,
+                                title=title,
+                            ),
+                            knowledge,
+                        )
+                        article["citation"] = citation
+                        articles_by_citation[citation] = article
+
+            async def on_model_request(
+                messages: list[dict[str, Any]],
+                tools: list[dict[str, Any]],
+            ) -> None:
+                process_events.append(
+                    {
+                        "type": "model_request",
+                        "messages": json.loads(
+                            json.dumps(messages, ensure_ascii=False)
+                        ),
+                        "tools": json.loads(json.dumps(tools, ensure_ascii=False)),
+                    }
+                )
+
+            def process_trace() -> dict[str, Any]:
+                return {
+                    "question": query,
+                    "model": model_name,
+                    "stream": False,
+                    "events": process_events,
+                }
+
+            def response_articles() -> list[dict[str, str]]:
+                return list(articles_by_citation.values()) or results
 
             try:
                 answer = asyncio.run(
@@ -468,12 +672,24 @@ def make_server(
                         query,
                         authorize_report=authorize_report,
                         on_tool_update=on_tool_update,
+                        on_model_request=on_model_request,
                     )
                 )
             except LocalModelError as error:
+                for event in process_events:
+                    if event["type"] == "tool" and event["status"] == "in_progress":
+                        event["status"] = "failed"
+                        event["result"] = json.dumps(
+                            {"error": str(error)}, ensure_ascii=False
+                        )
                 self._send_json(
                     502,
-                    {"error": str(error), "articles": results, "routes": routes},
+                    {
+                        "error": str(error),
+                        "articles": response_articles(),
+                        "routes": routes,
+                        "process": process_trace(),
+                    },
                 )
                 return
             if routes:
@@ -483,8 +699,9 @@ def make_server(
                 {
                     "mode": "local-tools" if deterministic_query else "local-llm",
                     "answer": answer,
-                    "articles": results,
+                    "articles": response_articles(),
                     "routes": routes,
+                    "process": process_trace(),
                 },
             )
 

@@ -245,6 +245,8 @@ class OllamaClient:
             "stream": False,
             "options": {"num_ctx": self.num_ctx},
         }
+        if self.model.partition(":")[0].casefold() == "qwen3":
+            payload["think"] = False
         if tools and self._supports_tools is not False:
             payload["tools"] = tools
         elif self._supports_tools is False:
@@ -258,14 +260,17 @@ class OllamaClient:
                 raise
             self._supports_tools = False
             request_messages = _add_no_tools_instruction(messages)
+            retry_payload: dict[str, Any] = {
+                "model": self.model,
+                "messages": request_messages,
+                "stream": False,
+                "options": {"num_ctx": self.num_ctx},
+            }
+            if self.model.partition(":")[0].casefold() == "qwen3":
+                retry_payload["think"] = False
             response = self._request(
                 "/api/chat",
-                payload={
-                    "model": self.model,
-                    "messages": request_messages,
-                    "stream": False,
-                    "options": {"num_ctx": self.num_ctx},
-                },
+                payload=retry_payload,
             )
         else:
             if tools:
