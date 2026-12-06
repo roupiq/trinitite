@@ -1,5 +1,5 @@
 PYTHON ?= python3
-MODEL ?= llama3.2:1b
+MODEL ?= qwen3:1.7b
 EMBEDDING_MODEL ?= nomic-embed-text
 BIELIK_1_5B_MODEL ?= SpeakLeash/bielik-1.5b-v3.0-instruct:Q8_0
 BIELIK_4_5B_MODEL ?= SpeakLeash/bielik-4.5b-v3.0-instruct:Q8_0
@@ -50,6 +50,7 @@ map: setup
 	$(VENV_PYTHON) -m trinitite.osm_map
 
 test:
+	$(VENV_PYTHON) -m pip install -r requirements-map.txt
 	$(VENV_PYTHON) -m unittest discover -s tests -v
 
 ui:

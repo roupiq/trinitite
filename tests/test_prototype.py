@@ -112,6 +112,48 @@ class PrototypeTests(unittest.TestCase):
         self.assertIn("nie obsługuje wywołań narzędzi", response)
         self.assertIn("nie zostały sprawdzone ani wykonane", response)
 
+    def test_agent_does_not_execute_tool_calls_from_a_model_without_tool_support(self):
+        tool_updates = []
+
+        async def authorize_report(call_id, report):
+            return True
+
+        async def on_tool_update(call_id, name, arguments, result, status):
+            tool_updates.append((name, status))
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            agent = CrisisAgent(
+                LocalKnowledgeBase(Path(temporary_directory)),
+                model=SequenceModel(
+                    [
+                        {
+                            "content": "I cannot save that report.",
+                            "tools_supported": False,
+                            "tool_calls": [
+                                {
+                                    "function": {
+                                        "name": "save_report",
+                                        "arguments": {"content": "Sensitive report"},
+                                    }
+                                }
+                            ],
+                        }
+                    ]
+                ),
+                reports=ReportStore(Path(temporary_directory) / "reports.sqlite"),
+            )
+
+            response = asyncio.run(
+                agent.answer(
+                    "Save a report",
+                    authorize_report=authorize_report,
+                    on_tool_update=on_tool_update,
+                )
+            )
+
+        self.assertIn("nie zostały sprawdzone ani wykonane", response)
+        self.assertNotIn(("save_report", "in_progress"), tool_updates)
+
     def test_agent_keeps_citations_when_local_files_match(self):
         async def authorize_report(call_id, report):
             return False

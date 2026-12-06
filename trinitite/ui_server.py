@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import gzip
 import json
 import mimetypes
+import os
+import sqlite3
+from contextlib import closing
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -13,24 +17,23 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from trinitite.agent import ChatModel, CrisisAgent
+from trinitite.agent import CrisisAgent
 from trinitite.knowledge import LocalKnowledgeBase, SearchResult
-from trinitite.local_model import LocalModelError, OllamaChatModel
+from trinitite.local_model import LocalModelError, OllamaClient
 from trinitite.routing import RoutePlanningError, WarsawRouter
-from trinitite.settings import data_directory
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_UI_DIRECTORY = ROOT / "ui"
 DEFAULT_OSM_MAP = ROOT / "data" / "osm" / "warsaw_drive.json.gz"
+DEFAULT_MAP_TILES = ROOT / "data" / "osm" / "warsaw-openfreemap.mbtiles"
+DEFAULT_MAP_STYLE = DEFAULT_UI_DIRECTORY / "vendor" / "openfreemap" / "liberty-style.json"
 MAX_REQUEST_BYTES = 16_384
 MAX_QUERY_LENGTH = 500
 MAX_SOURCE_BYTES = 20 * 1024 * 1024
 
 
-class _NoRedirectHandler(HTTPRedirectHandler):
-    def redirect_request(
-        self, request, response, code, message, headers, new_url
-    ):
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, new_url):
         return None
 
 
@@ -40,7 +43,7 @@ def _source_is_online(source_url: str) -> bool:
         headers={"Range": "bytes=0-0", "User-Agent": "TrinititeSourceCheck/1.0"},
     )
     try:
-        with build_opener(_NoRedirectHandler()).open(request, timeout=2) as response:
+        with build_opener(_NoRedirect()).open(request, timeout=2) as response:
             response.read(1)
             return 200 <= response.status < 500
     except HTTPError as error:
@@ -57,13 +60,14 @@ def _serialize_result(result: SearchResult, knowledge: LocalKnowledgeBase) -> di
         raise ValueError("Search result is outside the local knowledge directory.") from error
     serialized = {
         "id": article_id,
-        "title": result.title or result.section or source_path.name,
+        "title": getattr(result, "title", None) or source_path.name,
         "source": source_path.name,
         "section": result.section,
         "text": result.text,
     }
-    if result.source_url:
-        serialized["source_url"] = result.source_url
+    source_url = getattr(result, "source_url", None)
+    if source_url:
+        serialized["source_url"] = source_url
     return serialized
 
 
@@ -71,29 +75,67 @@ def _json_bytes(payload: dict[str, Any]) -> bytes:
     return json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
 
+def _read_map_tile(
+    database_path: Path, zoom: int, x: int, y: int
+) -> bytes | None:
+    if not database_path.is_file():
+        return None
+    tms_y = (1 << zoom) - 1 - y
+    database_uri = f"{database_path.as_uri()}?mode=ro"
+    with closing(sqlite3.connect(database_uri, uri=True)) as connection:
+        row = connection.execute(
+            """
+            SELECT tile_data FROM tiles
+            WHERE zoom_level = ? AND tile_column = ? AND tile_row = ?
+            """,
+            (zoom, x, tms_y),
+        ).fetchone()
+    return row[0] if row else None
+
+
+def _offline_map_style(tile_origin: str) -> dict[str, Any]:
+    style = json.loads(DEFAULT_MAP_STYLE.read_text(encoding="utf-8"))
+    sources = style["sources"]
+    sources.pop("ne2_shaded", None)
+    vector_source = sources["openmaptiles"]
+    vector_source.pop("url", None)
+    vector_source["tiles"] = [f"{tile_origin}/vector-tiles/{{z}}/{{x}}/{{y}}.pbf"]
+    vector_source["minzoom"] = 8
+    vector_source["maxzoom"] = 15
+    vector_source["bounds"] = [20.653, 52.041, 21.408, 52.451]
+    vector_source["attribution"] = (
+        "© OpenFreeMap © OpenMapTiles © OpenStreetMap contributors"
+    )
+    style["sprite"] = f"{tile_origin}/vendor/openfreemap/sprites/ofm"
+    style["glyphs"] = (
+        f"{tile_origin}/vendor/openfreemap/fonts/{{fontstack}}/{{range}}.pbf"
+    )
+    style["layers"] = [
+        layer for layer in style["layers"] if layer.get("id") != "natural_earth"
+    ]
+    return style
+
+
 def make_server(
     *,
     data_directory: Path,
     ui_directory: Path = DEFAULT_UI_DIRECTORY,
     port: int = 8000,
-    model: ChatModel | None = None,
+    model: OllamaClient | None = None,
     router: WarsawRouter | None = None,
+    map_tiles: Path = DEFAULT_MAP_TILES,
 ) -> ThreadingHTTPServer:
     """Create a loopback-only server for the UI and local search API."""
     data_directory = data_directory.resolve()
     ui_directory = ui_directory.resolve()
+    map_tiles = map_tiles.resolve()
     if not ui_directory.is_dir():
         raise FileNotFoundError(f"UI directory does not exist: {ui_directory}")
 
     knowledge = LocalKnowledgeBase(data_directory)
-    if model is None:
-        ollama_model = OllamaChatModel()
-        chat_model = ollama_model
-    else:
-        ollama_model = None
-        chat_model = model
+    model = model or OllamaClient()
     router = router or WarsawRouter(DEFAULT_OSM_MAP)
-    agent = CrisisAgent(knowledge, model=chat_model, router=router)
+    agent = CrisisAgent(knowledge, model=model, router=router)
 
     class RequestHandler(SimpleHTTPRequestHandler):
         def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -111,12 +153,25 @@ def make_server(
                 self.server.server_port,
             }
 
-        def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+        def _send_json(
+            self,
+            status: int,
+            payload: dict[str, Any],
+            *,
+            compress: bool = False,
+        ) -> None:
             body = _json_bytes(payload)
+            accepts_gzip = "gzip" in self.headers.get("Accept-Encoding", "").lower()
+            if compress and accepts_gzip:
+                body = gzip.compress(body, compresslevel=6, mtime=0)
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            if compress:
+                self.send_header("Vary", "Accept-Encoding")
+                if accepts_gzip:
+                    self.send_header("Content-Encoding", "gzip")
             self.end_headers()
             self.wfile.write(body)
 
@@ -136,19 +191,8 @@ def make_server(
                 return
             parsed = urlsplit(self.path)
             if parsed.path == "/api/health":
-                model_status = (
-                    ollama_model.health()
-                    if ollama_model is not None
-                    else {
-                        "connected": True,
-                        "model_available": True,
-                        "chat_model_available": True,
-                        "embedding_model_available": True,
-                        "model": "injected",
-                        "embedding_model": "injected",
-                        "error": None,
-                    }
-                )
+                model_status = model.health()
+                model_connected = model_status["connected"]
                 self._send_json(
                     200,
                     {
@@ -158,16 +202,16 @@ def make_server(
                         "mode": (
                             "local-llm"
                             if model_status["model_available"]
-                            else "unavailable"
+                            else "local-search"
                         ),
-                        "llm_connected": model_status["connected"],
+                        "llm_connected": model_connected,
                         "model_available": model_status["model_available"],
                         "chat_model_available": model_status["chat_model_available"],
                         "embedding_model_available": model_status[
                             "embedding_model_available"
                         ],
-                        "model": model_status["model"],
-                        "embedding_model": model_status["embedding_model"],
+                        "model": model.model,
+                        "embedding_model": model.embedding_model,
                         "error": model_status["error"],
                         "route_planner_ready": router.available,
                         "offline": True,
@@ -219,7 +263,10 @@ def make_server(
                     content_type += "; charset=utf-8"
                 self.send_response(200)
                 self.send_header("Content-Type", content_type)
-                self.send_header("Content-Disposition", f"inline; filename*=UTF-8''{quote(source_path.name)}")
+                self.send_header(
+                    "Content-Disposition",
+                    f"inline; filename*=UTF-8''{quote(source_path.name)}",
+                )
                 self.send_header("Content-Length", str(len(content)))
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
@@ -239,7 +286,45 @@ def make_server(
                         {"error": "Warsaw's offline OSM map has not been downloaded."},
                     )
                     return
-                self._send_json(200, router.map_snapshot())
+                self._send_json(200, router.map_snapshot(), compress=True)
+                return
+            if parsed.path == "/map-style.json":
+                request_host = urlsplit(f"//{self.headers['Host']}")
+                tile_origin = f"http://{request_host.hostname}:{self.server.server_port}"
+                self._send_json(200, _offline_map_style(tile_origin))
+                return
+            if parsed.path.startswith("/vector-tiles/"):
+                parts = parsed.path.strip("/").split("/")
+                if (
+                    len(parts) != 4
+                    or not parts[3].endswith(".pbf")
+                    or not all(part.isdigit() for part in parts[1:3])
+                ):
+                    self._send_json(400, {"error": "Invalid map tile path."})
+                    return
+                zoom = int(parts[1])
+                x = int(parts[2])
+                y_text = parts[3][:-4]
+                if (
+                    not y_text.isdigit()
+                    or not 0 <= zoom <= 19
+                    or not 0 <= x < (1 << zoom)
+                    or not 0 <= int(y_text) < (1 << zoom)
+                ):
+                    self._send_json(400, {"error": "Invalid map tile coordinates."})
+                    return
+                tile = _read_map_tile(map_tiles, zoom, x, int(y_text))
+                if tile is None:
+                    self.send_error(404, "Offline map tile not found.")
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/vnd.mapbox-vector-tile")
+                self.send_header("Content-Length", str(len(tile)))
+                self.send_header("Cache-Control", "public, max-age=86400")
+                if tile.startswith(b"\x1f\x8b"):
+                    self.send_header("Content-Encoding", "gzip")
+                self.end_headers()
+                self.wfile.write(tile)
                 return
             if parsed.path == "/api/articles":
                 query = parse_qs(parsed.query).get("query", [""])[0]
@@ -321,24 +406,30 @@ def make_server(
             if not query:
                 self._send_json(400, {"error": "Message must not be empty."})
                 return
-            if len(query) > MAX_QUERY_LENGTH:
+            try:
+                results = self._search_results(query)
+            except ValueError as error:
+                self._send_json(400, {"error": str(error)})
+                return
+            deterministic_query = agent.can_answer_without_model(query)
+            model_available = model.health()["model_available"]
+            if not model_available and not deterministic_query:
                 self._send_json(
-                    400,
+                    200,
                     {
-                        "error": (
-                            f"Search query must be at most {MAX_QUERY_LENGTH} "
-                            "characters."
-                        )
+                        "mode": "local-search",
+                        "answer": (
+                            f"Found {len(results)} matching passages in local files."
+                            if results
+                            else "No matching passages were found in local files."
+                        ),
+                        "articles": results,
+                        "routes": [],
                     },
                 )
                 return
+
             routes: list[dict[str, Any]] = []
-            articles_by_source: dict[str, dict[str, str]] = {}
-            process_events: list[dict[str, Any]] = []
-            tool_events: dict[str, dict[str, Any]] = {}
-            model_name = getattr(chat_model, "model", "injected")
-            if not isinstance(model_name, str):
-                model_name = "injected"
 
             async def authorize_report(call_id: str, report: str) -> bool:
                 return False
@@ -350,120 +441,10 @@ def make_server(
                 result: str | None,
                 status: str,
             ) -> None:
-                event = tool_events.get(call_id)
-                if event is None:
-                    event = {
-                        "type": "tool",
-                        "name": name,
-                        "arguments": arguments,
-                        "status": status,
-                        "result": result,
-                    }
-                    process_events.append(event)
-                    tool_events[call_id] = event
-                else:
-                    event["status"] = status
-                    event["result"] = result
                 if name == "plan_route" and status == "completed" and result:
                     route = json.loads(result)
                     if isinstance(route, dict):
                         routes.append(route)
-                if name == "search_knowledge" and status == "completed" and result:
-                    search_result = json.loads(result)
-                    matches = search_result.get("results")
-                    if not isinstance(matches, list):
-                        raise LocalModelError(
-                            "Agent returned invalid local search results."
-                        )
-                    for match in matches:
-                        if not isinstance(match, dict):
-                            raise LocalModelError(
-                                "Agent returned an invalid local source."
-                            )
-                        source_id = match.get("source_id")
-                        section = match.get("section")
-                        title = match.get("title")
-                        text = match.get("text")
-                        source_url = match.get("source_url")
-                        citation = match.get("citation")
-                        if (
-                            not isinstance(source_id, str)
-                            or not isinstance(section, str)
-                            or not isinstance(title, str)
-                            or not isinstance(text, str)
-                            or (source_url is not None and not isinstance(source_url, str))
-                            or not isinstance(citation, str)
-                        ):
-                            raise LocalModelError(
-                                "Agent returned incomplete local source information."
-                            )
-                        relative_path = Path(source_id)
-                        if relative_path.is_absolute() or ".." in relative_path.parts:
-                            raise LocalModelError(
-                                "Agent returned an invalid local source identifier."
-                            )
-                        source_path = (knowledge.directory / relative_path).resolve()
-                        try:
-                            source_path.relative_to(knowledge.directory.resolve())
-                        except ValueError as error:
-                            raise LocalModelError(
-                                "Agent returned a source outside the local library."
-                            ) from error
-                        if (
-                            not source_path.is_file()
-                            or source_path.suffix.lower()
-                            not in knowledge.SUPPORTED_SUFFIXES
-                        ):
-                            raise LocalModelError(
-                                "Agent returned an unknown local source."
-                            )
-                        article = _serialize_result(
-                            SearchResult(
-                                text=text,
-                                source=str(source_path),
-                                section=section,
-                                source_url=source_url,
-                                title=title,
-                            ),
-                            knowledge,
-                        )
-                        article["citation"] = citation
-                        articles_by_source[article["id"]] = article
-                    event["result"] = json.dumps(
-                        {
-                            "results": [
-                                {
-                                    key: value
-                                    for key, value in match.items()
-                                    if key != "source_id"
-                                }
-                                for match in matches
-                            ]
-                        },
-                        ensure_ascii=False,
-                    )
-
-            async def on_model_request(
-                messages: list[dict[str, Any]],
-                tools: list[dict[str, Any]],
-            ) -> None:
-                process_events.append(
-                    {
-                        "type": "model_request",
-                        "messages": json.loads(
-                            json.dumps(messages, ensure_ascii=False)
-                        ),
-                        "tools": json.loads(json.dumps(tools, ensure_ascii=False)),
-                    }
-                )
-
-            def process_trace() -> dict[str, Any]:
-                return {
-                    "question": query,
-                    "model": model_name,
-                    "stream": False,
-                    "events": process_events,
-                }
 
             try:
                 answer = asyncio.run(
@@ -471,34 +452,23 @@ def make_server(
                         query,
                         authorize_report=authorize_report,
                         on_tool_update=on_tool_update,
-                        on_model_request=on_model_request,
                     )
                 )
             except LocalModelError as error:
-                for event in process_events:
-                    if event["type"] == "tool" and event["status"] == "in_progress":
-                        event["status"] = "failed"
-                        event["result"] = json.dumps(
-                            {"error": str(error)}, ensure_ascii=False
-                        )
                 self._send_json(
-                    503,
-                    {
-                        "error": str(error),
-                        "articles": list(articles_by_source.values()),
-                        "routes": routes,
-                        "process": process_trace(),
-                    },
+                    502,
+                    {"error": str(error), "articles": results, "routes": routes},
                 )
                 return
+            if routes:
+                answer = "Trasę wyświetliłem na mapie."
             self._send_json(
                 200,
                 {
-                    "mode": "local-llm",
+                    "mode": "local-tools" if deterministic_query else "local-llm",
                     "answer": answer,
-                    "articles": list(articles_by_source.values()),
+                    "articles": results,
                     "routes": routes,
-                    "process": process_trace(),
                 },
             )
 
@@ -515,14 +485,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--data-dir",
         type=Path,
-        default=data_directory() / "govpl",
+        default=Path(os.environ.get("TRINITITE_DATA_DIR", ROOT / "data" / "govpl")),
         help="Directory containing local knowledge files.",
+    )
+    parser.add_argument(
+        "--map-tiles",
+        type=Path,
+        default=DEFAULT_MAP_TILES,
+        help="MBTiles database to serve.",
     )
     args = parser.parse_args(argv)
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")
 
-    server = make_server(data_directory=args.data_dir, port=args.port)
+    server = make_server(
+        data_directory=args.data_dir,
+        port=args.port,
+        map_tiles=args.map_tiles,
+    )
     print(f"Trinitite UI listening at http://127.0.0.1:{server.server_port}")
     try:
         server.serve_forever()

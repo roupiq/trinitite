@@ -24,6 +24,7 @@ class RoutePlanningError(ValueError):
 _COORDINATES = re.compile(
     r"^\s*(-?\d{1,2}(?:\.\d+)?)\s*[,;]\s*(-?\d{1,3}(?:\.\d+)?)\s*$"
 )
+_HOUSE_NUMBER = re.compile(r"^(?P<street>.+?)\s+(?P<number>\d+[a-z]?(?:/\d+[a-z]?)?)$")
 _PREFIXES = {"al", "aleja", "aleje", "plac", "pl", "rondo", "ul", "ulica"}
 _DEFAULT_SPEEDS_KPH = {
     "motorway": 90,
@@ -62,6 +63,11 @@ def _normalize(value: str) -> str:
     if tokens and tokens[0] in _PREFIXES:
         tokens.pop(0)
     return " ".join(tokens)
+
+
+def _normalize_location_query(value: str) -> str:
+    normalized = _normalize(value)
+    return re.sub(r"\s+(?:w\s+)?(?:warszawie|warszawa)$", "", normalized)
 
 
 def _tag_values(value: Any) -> list[str]:
@@ -220,10 +226,27 @@ class WarsawRouter:
         if not 1 <= limit <= 10:
             raise RoutePlanningError("Map search limit must be from 1 to 10.")
 
-        normalized = _normalize(query)
+        normalized = _normalize_location_query(query)
         if not normalized:
             raise RoutePlanningError("Enter a road or place name to search the map.")
         labels = list(dict.fromkeys([*self._places, *self._roads]))
+        if normalized not in labels:
+            address_road = self._address_road(normalized)
+            if address_road is not None:
+                road_name, house_number, coordinates = address_road
+                return {
+                    "query": query,
+                    "matches": [
+                        {
+                            "name": (
+                                f"{road_name} (przybliżony punkt dla adresu "
+                                f"{house_number})"
+                            ),
+                            "kind": "road",
+                            "coordinates": list(coordinates),
+                        }
+                    ],
+                }
         ordered_labels = []
         if normalized in labels:
             ordered_labels.append(normalized)
@@ -235,7 +258,7 @@ class WarsawRouter:
         ordered_labels.extend(
             label
             for label in difflib.get_close_matches(
-                normalized, labels, n=limit, cutoff=0.55
+                normalized, labels, n=limit, cutoff=0.72
             )
             if label not in ordered_labels
         )
@@ -272,13 +295,17 @@ class WarsawRouter:
                 )
             return query, point
 
-        normalized = _normalize(query)
+        normalized = _normalize_location_query(query)
         if not normalized:
             raise RoutePlanningError("Enter a road/place name or 'latitude, longitude'.")
         candidates = self._places.get(normalized) or self._roads.get(normalized)
         if candidates:
             label, point = candidates[0]
             return label, point
+        address_road = self._address_road(normalized)
+        if address_road is not None:
+            road_name, house_number, point = address_road
+            return f"{road_name} (przybliżony adres {house_number})", point
 
         labels = list(self._places) + list(self._roads)
         close = difflib.get_close_matches(normalized, labels, n=5, cutoff=0.72)
@@ -294,6 +321,18 @@ class WarsawRouter:
             f"Location {query!r} is not in the offline map. "
             "Use an OSM place/road name or decimal coordinates."
         )
+
+    def _address_road(
+        self, normalized: str
+    ) -> tuple[str, str, tuple[float, float]] | None:
+        address = _HOUSE_NUMBER.fullmatch(normalized)
+        if address is None:
+            return None
+        roads = self._roads.get(address.group("street"))
+        if not roads:
+            return None
+        road_name, coordinates = roads[0]
+        return road_name, address.group("number"), coordinates
 
     def _in_bounds(self, point: tuple[float, float]) -> bool:
         lat, lon = point

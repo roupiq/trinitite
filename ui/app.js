@@ -6,76 +6,47 @@ const filter = document.querySelector("#article-filter");
 const articleTitle = document.querySelector("#article-title");
 const articleExcerpt = document.querySelector("#article-excerpt");
 const articleSource = document.querySelector("#article-source");
+const articleOpen = document.querySelector("#article-open");
 const sourceCount = document.querySelector("#source-count");
 const backendStatus = document.querySelector("#backend-status");
 const modelBadge = document.querySelector("#model-badge");
 const modelCaption = document.querySelector("#model-caption");
-const mapArt = document.querySelector("#map-art");
-const roadLayer = document.querySelector("#osm-road-layer");
-const routeLine = document.querySelector("#route-line");
-const routeOriginMarker = document.querySelector("#route-origin-marker");
-const routeDestinationMarker = document.querySelector("#route-destination-marker");
+const mapElement = document.querySelector("#osm-map");
+const mapPanel = document.querySelector(".map-panel");
+const mapExpand = document.querySelector(".map-expand");
+const mapScale = document.querySelector("#map-scale");
 const routeDetails = document.querySelector("#route-details");
 let articles = [];
 let searchTimer;
-let activeModel = "llama3.2:1b";
-let mapBounds;
-const SVG_NS = "http://www.w3.org/2000/svg";
+let activeModel = "qwen3:1.7b";
+let osmMap;
+let routeSource;
+let routeLayersReady = false;
+let pendingRoute;
+const DEFAULT_MAP_CENTER = [52.2297, 21.0122];
+const DEFAULT_MAP_ZOOM = 12;
+let mapTilesLoaded = false;
 
 async function requestJson(path, options) {
   const response = await fetch(path, options);
   const payload = await response.json();
-  if (!response.ok) {
-    const error = new Error(payload.error || `Request failed (${response.status})`);
-    error.payload = payload;
-    throw error;
-  }
+  if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
   return payload;
 }
 
-function articleSourceHref(article) {
-  return `/api/source/${encodeURIComponent(article.id)}`;
-}
-
 function showArticle(article) {
-  articleTitle.textContent = article.title || article.section;
+  articleTitle.textContent = article.section || article.title;
   articleExcerpt.textContent = article.text;
-  articleSource.textContent = article.source_url || article.title || article.source;
-  articleSource.href = articleSourceHref(article);
-  articleSource.target = "_blank";
-  articleSource.rel = "noopener noreferrer";
+  articleSource.textContent = article.source;
+  articleOpen.disabled = !article.id;
+  articleOpen.onclick = () => {
+    if (!article.id) return;
+    const sourcePath = article.id.split("/").map(encodeURIComponent).join("/");
+    window.open(`/api/source/${sourcePath}`, "_blank", "noopener");
+  };
   sourceList.querySelectorAll(".source-card").forEach((card) => {
     card.classList.toggle("selected", card.dataset.article === article.id);
   });
-}
-
-function appendAnswerWithCitations(body, text, matches) {
-  const articlesByCitation = new Map(
-    matches.map((article, index) => [
-      article.citation || `[S${index + 1}]`,
-      article,
-    ]),
-  );
-  const marker = /\[S\d+\]/g;
-  let cursor = 0;
-  for (const citation of text.matchAll(marker)) {
-    body.append(document.createTextNode(text.slice(cursor, citation.index)));
-    const article = articlesByCitation.get(citation[0]);
-    if (!article) {
-      body.append(document.createTextNode(citation[0]));
-    } else {
-      const reference = document.createElement("a");
-      reference.className = "answer-inline-citation";
-      reference.href = articleSourceHref(article);
-      reference.target = "_blank";
-      reference.rel = "noopener noreferrer";
-      reference.textContent = citation[0];
-      reference.setAttribute("aria-label", `Open source ${citation[0]}`);
-      body.append(reference);
-    }
-    cursor = citation.index + citation[0].length;
-  }
-  body.append(document.createTextNode(text.slice(cursor)));
 }
 
 function renderArticles(matches) {
@@ -100,14 +71,13 @@ function renderArticles(matches) {
 
     const type = document.createElement("span");
     type.className = "source-type";
-    type.textContent = article.source_url ? "OFFICIAL GOV.PL SOURCE" : "LOCAL FILE";
+    type.textContent = "LOCAL FILE";
     const title = document.createElement("span");
     title.className = "source-title";
-    title.textContent = article.title || article.section;
+    title.textContent = article.section || article.title;
     const meta = document.createElement("span");
     meta.className = "source-meta";
-    meta.textContent =
-      article.section && article.section !== article.title ? article.section : "";
+    meta.textContent = article.source;
     const matched = document.createElement("span");
     matched.className = "source-match";
     matched.textContent = "MATCHED LOCAL PASSAGE ↗";
@@ -118,80 +88,211 @@ function renderArticles(matches) {
   showArticle(matches[0]);
 }
 
-function setModelStatus(health) {
-  activeModel = health.model || "local model";
-  const ready = health.model_available;
-  const label = ready
-    ? `${activeModel} · LOCAL MODEL`
-    : health.llm_connected
-      ? "OLLAMA · MODEL MISSING"
-      : "OLLAMA · UNAVAILABLE";
+function setModelStatus(connected, model = "qwen3:1.7b", error = null) {
+  activeModel = model;
   modelBadge.replaceChildren();
   const badgeDot = document.createElement("span");
-  modelBadge.append(document.createTextNode(` ${label}`));
+  modelBadge.append(document.createTextNode(
+    connected ? ` ${model} · LOCAL MODEL` : " LOCAL SEARCH · NO LLM"
+  ));
   modelBadge.prepend(badgeDot);
   modelCaption.replaceChildren();
   const dot = document.createElement("span");
   dot.className = "tiny-dot";
   modelCaption.append(dot, document.createTextNode(
-    ready
-      ? ` ${activeModel} · source-grounded`
-      : health.error || " Local model unavailable"
+    connected ? ` ${model} · source-grounded` : " Local search · model unavailable"
   ));
-  backendStatus.textContent = ready
-    ? `Local model connected · ${activeModel}`
-    : health.error || "Ollama model unavailable";
+  backendStatus.textContent = connected
+    ? `Local model connected · ${model}`
+    : error || "Local search connected · Ollama model unavailable";
 }
 
-function projectPoint([latitude, longitude]) {
-  const width = mapBounds.east - mapBounds.west;
-  const height = mapBounds.north - mapBounds.south;
-  return [
-    ((longitude - mapBounds.west) / width) * 640,
-    ((mapBounds.north - latitude) / height) * 440,
-  ];
+function initializeOsmMap() {
+  const mapStatus = document.querySelector("#map-status");
+  mapStatus.textContent = "Loading local OpenFreeMap vector tiles…";
+  osmMap = new maplibregl.Map({
+    container: mapElement,
+    style: new URL("/map-style.json", window.location.href).href,
+    center: [DEFAULT_MAP_CENTER[1], DEFAULT_MAP_CENTER[0]],
+    zoom: DEFAULT_MAP_ZOOM,
+    minZoom: 8,
+    maxZoom: 16,
+    attributionControl: false,
+    maxPitch: 0,
+  });
+  osmMap.on("load", () => {
+    addRouteLayers();
+    updateMapScale();
+    if (pendingRoute) renderRoute(pendingRoute);
+  });
+  osmMap.on("idle", () => {
+    if (mapTilesLoaded || osmMap.queryRenderedFeatures().length === 0) return;
+    mapTilesLoaded = true;
+    mapStatus.textContent = "OpenFreeMap Liberty · local offline vector map";
+  });
+  osmMap.on("error", ({ error }) => {
+    if (mapTilesLoaded) return;
+    mapStatus.textContent = `Offline map unavailable: ${error?.message || "Local tile request failed."}`;
+  });
+  osmMap.on("zoomend", updateMapScale);
 }
 
-function renderOsmMap(map) {
-  mapBounds = map.bbox;
-  const fragment = document.createDocumentFragment();
-  for (const road of map.roads) {
-    if (road.coordinates.length < 2) continue;
-    const path = document.createElementNS(SVG_NS, "path");
-    const points = road.coordinates.map(projectPoint);
-    path.setAttribute(
-      "d",
-      points.map(([x, y], index) => `${index ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ")
-    );
-    const highway = String(road.highway || "road").replaceAll("_", "-");
-    path.setAttribute("class", `osm-road osm-road-${highway}`);
-    path.setAttribute("vector-effect", "non-scaling-stroke");
-    if (road.name?.length) {
-      const title = document.createElementNS(SVG_NS, "title");
-      title.textContent = road.name[0];
-      path.append(title);
+function updateMapScale() {
+  const zoom = osmMap ? osmMap.getZoom().toFixed(1) : "—";
+  mapScale.textContent = `Offline OpenFreeMap · zoom ${zoom}`;
+}
+
+function addRouteLayers() {
+  if (!osmMap || !osmMap.isStyleLoaded() || osmMap.getSource("planned-route")) return;
+  const emptyFeatureCollection = { type: "FeatureCollection", features: [] };
+  osmMap.addSource("planned-route", {
+    type: "geojson",
+    data: emptyFeatureCollection,
+  });
+  routeSource = osmMap.getSource("planned-route");
+  const firstSymbolLayer = osmMap.getStyle().layers.find((layer) => layer.type === "symbol")?.id;
+  osmMap.addLayer({
+    id: "planned-route-casing",
+    type: "line",
+    source: "planned-route",
+    layout: {
+      "line-cap": "round",
+      "line-join": "round",
+    },
+    paint: {
+      "line-color": "#fff",
+      "line-width": 9,
+      "line-opacity": 0.95,
+    },
+  }, firstSymbolLayer);
+  osmMap.addLayer({
+    id: "planned-route-line",
+    type: "line",
+    source: "planned-route",
+    layout: {
+      "line-cap": "round",
+      "line-join": "round",
+    },
+    paint: {
+      "line-color": "#307ac2",
+      "line-width": 5,
+      "line-opacity": 1,
+    },
+  }, firstSymbolLayer);
+  osmMap.addLayer({
+    id: "planned-route-endpoints",
+    type: "circle",
+    source: "planned-route",
+    filter: ["==", ["geometry-type"], "Point"],
+    paint: {
+      "circle-radius": 7,
+      "circle-color": ["match", ["get", "kind"], "start", "#278456", "#d75243"],
+      "circle-stroke-color": "#fff",
+      "circle-stroke-width": 2,
+    },
+  }, firstSymbolLayer);
+  routeLayersReady = true;
+}
+
+document.querySelectorAll(".map-zoom-controls button").forEach((button) => {
+  button.addEventListener("click", () => {
+    if (!osmMap) return;
+    if (button.dataset.mapAction === "reset") {
+      osmMap.jumpTo({
+        center: [DEFAULT_MAP_CENTER[1], DEFAULT_MAP_CENTER[0]],
+        zoom: DEFAULT_MAP_ZOOM,
+        bearing: 0,
+        pitch: 0,
+      });
+    } else if (button.dataset.mapAction === "zoom-in") {
+      osmMap.zoomIn();
+    } else {
+      osmMap.zoomOut();
     }
-    fragment.append(path);
-  }
-  roadLayer.replaceChildren(fragment);
-  document.querySelector("#map-status").textContent = "Offline OpenStreetMap driving network";
-  document.querySelector("#map-scale").textContent =
-    `${map.roads.length.toLocaleString()} major road segments · all drivable streets used for routing`;
+  });
+});
+
+function updateMapFullscreenState() {
+  const isFullscreen =
+    document.fullscreenElement === mapPanel ||
+    mapPanel.classList.contains("map-fullscreen");
+  mapExpand.setAttribute("aria-label", isFullscreen ? "Exit full screen" : "Expand map");
+  mapExpand.title = isFullscreen ? "Exit full screen" : "Expand map";
+  mapExpand.setAttribute("aria-pressed", String(isFullscreen));
+  window.requestAnimationFrame(() => osmMap?.resize());
 }
+
+mapExpand.addEventListener("click", async () => {
+  try {
+    if (document.fullscreenElement === mapPanel) {
+      await document.exitFullscreen();
+    } else if (mapPanel.classList.contains("map-fullscreen")) {
+      mapPanel.classList.remove("map-fullscreen");
+      updateMapFullscreenState();
+    } else if (document.fullscreenEnabled && mapPanel.requestFullscreen) {
+      await mapPanel.requestFullscreen();
+    } else {
+      mapPanel.classList.add("map-fullscreen");
+      updateMapFullscreenState();
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    document.querySelector("#map-status").textContent =
+      `Full-screen mode unavailable: ${message}`;
+  }
+});
+
+document.addEventListener("fullscreenchange", updateMapFullscreenState);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && mapPanel.classList.contains("map-fullscreen")) {
+    mapPanel.classList.remove("map-fullscreen");
+    updateMapFullscreenState();
+  }
+});
 
 function renderRoute(route) {
-  if (!mapBounds || !route.coordinates?.length) return;
-  const points = route.coordinates.map(projectPoint);
-  routeLine.setAttribute(
-    "points",
-    points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ")
-  );
-  const [startX, startY] = points[0];
-  const [endX, endY] = points[points.length - 1];
-  routeOriginMarker.setAttribute("cx", String(startX));
-  routeOriginMarker.setAttribute("cy", String(startY));
-  routeDestinationMarker.setAttribute("cx", String(endX));
-  routeDestinationMarker.setAttribute("cy", String(endY));
+  if (!osmMap || !routeLayersReady) {
+    pendingRoute = route;
+    renderRouteDetails(route);
+    return;
+  }
+  pendingRoute = null;
+  const coordinates = (route.coordinates || []).map(([latitude, longitude]) => [
+    longitude,
+    latitude,
+  ]);
+  const features = [];
+  if (coordinates.length >= 2) {
+    features.push({
+      type: "Feature",
+      properties: {},
+      geometry: { type: "LineString", coordinates },
+    });
+    features.push(
+      {
+        type: "Feature",
+        properties: { kind: "start" },
+        geometry: { type: "Point", coordinates: coordinates[0] },
+      },
+      {
+        type: "Feature",
+        properties: { kind: "end" },
+        geometry: { type: "Point", coordinates: coordinates.at(-1) },
+      },
+    );
+    routeSource.setData({ type: "FeatureCollection", features });
+    const bounds = coordinates.reduce(
+      (result, coordinate) => result.extend(coordinate),
+      new maplibregl.LngLatBounds(coordinates[0], coordinates[0]),
+    );
+    osmMap.fitBounds(bounds, { padding: 48, maxZoom: 16 });
+  } else {
+    routeSource.setData({ type: "FeatureCollection", features });
+  }
+  renderRouteDetails(route);
+}
+
+function renderRouteDetails(route) {
   routeDetails.replaceChildren();
   routeDetails.hidden = false;
   const summary = document.createElement("strong");
@@ -202,199 +303,9 @@ function renderRoute(route) {
   const roads = document.createElement("p");
   roads.textContent = route.steps.map((step) => `${step.road} (${step.distance_km} km)`).join(" → ");
   routeDetails.append(summary, estimate, roads);
-  document.querySelector("#map-scale").textContent = "Route shown · estimated, not live traffic";
 }
 
-function appendThinkingIndicator() {
-  const message = document.createElement("div");
-  message.className = "message assistant-message thinking-message";
-
-  const avatar = document.createElement("div");
-  avatar.className = "avatar assistant-avatar";
-  avatar.textContent = "⌕";
-
-  const content = document.createElement("div");
-  const meta = document.createElement("div");
-  meta.className = "message-meta";
-  meta.textContent = `LOCAL ${activeModel.toUpperCase()} · THINKING`;
-
-  const bubble = document.createElement("div");
-  bubble.className = "thinking-bubble";
-
-  const label = document.createElement("span");
-  label.className = "thinking-label";
-  label.setAttribute("role", "status");
-  label.textContent = "Thinking";
-
-  const dots = document.createElement("span");
-  dots.className = "thinking-dots";
-  dots.setAttribute("aria-hidden", "true");
-  for (let index = 0; index < 3; index += 1) {
-    dots.append(document.createElement("span"));
-  }
-
-  const elapsed = document.createElement("time");
-  elapsed.className = "thinking-elapsed";
-  elapsed.setAttribute("aria-live", "off");
-  elapsed.textContent = "0:00";
-
-  bubble.append(label, dots, elapsed);
-  content.append(meta, bubble);
-  message.append(avatar, content);
-  conversation.append(message);
-  conversation.scrollTop = conversation.scrollHeight;
-
-  const startedAt = Date.now();
-  const updateElapsed = () => {
-    const seconds = Math.floor((Date.now() - startedAt) / 1000);
-    elapsed.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-  };
-  const timer = window.setInterval(updateElapsed, 1000);
-
-  return () => {
-    window.clearInterval(timer);
-    message.remove();
-  };
-}
-
-function appendTraceBlock(parent, title, value) {
-  const section = document.createElement("details");
-  section.className = "process-section";
-  const summary = document.createElement("summary");
-  summary.textContent = title;
-  const pre = document.createElement("pre");
-  if (typeof value === "string") {
-    pre.textContent = value;
-  } else {
-    pre.textContent = JSON.stringify(value, null, 2);
-  }
-  section.append(summary, pre);
-  parent.append(section);
-}
-
-function formatToolResult(result) {
-  if (typeof result !== "string") return JSON.stringify(result, null, 2);
-  try {
-    return JSON.stringify(JSON.parse(result), null, 2);
-  } catch {
-    return result;
-  }
-}
-
-function appendProcessPanel(parent, process) {
-  if (!process || !Array.isArray(process.events)) return;
-  const panel = document.createElement("details");
-  panel.className = "process-panel";
-  const summary = document.createElement("summary");
-  summary.textContent = "Show model process";
-  panel.append(summary);
-
-  const note = document.createElement("p");
-  note.className = "process-note";
-  note.textContent =
-    "This shows the data and tools sent to the model, not its hidden reasoning.";
-  panel.append(note);
-  appendTraceBlock(panel, "Your question", process.question || "");
-
-  const requests = process.events.filter((event) => event.type === "model_request");
-  const firstRequest = requests[0];
-  const systemMessage = firstRequest?.messages?.find(
-    (message) => message.role === "system",
-  );
-  if (systemMessage) {
-    appendTraceBlock(panel, "System instructions and context", systemMessage.content);
-  }
-  if (firstRequest?.tools) {
-    appendTraceBlock(panel, "Tools available to the model", firstRequest.tools);
-  }
-
-  const searchEvents = process.events.filter(
-    (event) => event.type === "tool" && event.name === "search_knowledge",
-  );
-  const passages = [];
-  for (const event of searchEvents) {
-    if (event.status !== "completed" || typeof event.result !== "string") continue;
-    try {
-      const results = JSON.parse(event.result).results;
-      if (Array.isArray(results)) passages.push(...results);
-    } catch {
-      // Invalid search output is still visible in the tool event below.
-    }
-  }
-  const ragSection = document.createElement("details");
-  ragSection.className = "process-section";
-  const ragSummary = document.createElement("summary");
-  ragSummary.textContent = `Retrieved RAG passages (${passages.length})`;
-  ragSection.append(ragSummary);
-  if (!passages.length) {
-    const empty = document.createElement("p");
-    empty.textContent = "The search did not return any passages.";
-    ragSection.append(empty);
-  }
-  passages.forEach((passage) => {
-    const article = document.createElement("article");
-    article.className = "process-passage";
-    const heading = document.createElement("strong");
-    heading.textContent = [
-      passage.citation,
-      passage.title || passage.section || "Źródło lokalne",
-    ].filter(Boolean).join(" · ");
-    const source = document.createElement("small");
-    source.textContent =
-      passage.section && passage.section !== passage.title ? passage.section : "";
-    const text = document.createElement("p");
-    text.textContent = passage.text || "";
-    article.append(heading, source, text);
-    ragSection.append(article);
-  });
-  panel.append(ragSection);
-
-  const timeline = document.createElement("div");
-  timeline.className = "process-timeline";
-  process.events.forEach((event, index) => {
-    const item = document.createElement("details");
-    item.className = "process-section";
-    if (event.type === "model_request") {
-      item.classList.add("process-request");
-      const summaryText = `Model request · round ${requests.indexOf(event) + 1}`;
-      const payload = {
-        model: process.model,
-        messages: event.messages,
-        tools: event.tools,
-        stream: process.stream,
-      };
-      const summaryItem = document.createElement("summary");
-      summaryItem.textContent = summaryText;
-      const pre = document.createElement("pre");
-      pre.textContent = JSON.stringify(payload, null, 2);
-      item.append(summaryItem, pre);
-    } else if (event.type === "tool") {
-      const summaryItem = document.createElement("summary");
-      summaryItem.textContent =
-        `Tool: ${event.name} · ${event.status || "unknown"}`;
-      item.append(summaryItem);
-      appendTraceBlock(item, "Arguments", event.arguments || {});
-      if (event.result !== null && event.result !== undefined) {
-        appendTraceBlock(item, "Result", formatToolResult(event.result));
-      }
-    } else {
-      return;
-    }
-    item.dataset.step = String(index + 1);
-    timeline.append(item);
-  });
-  if (timeline.childElementCount) {
-    const timelineSection = document.createElement("details");
-    timelineSection.className = "process-section";
-    const timelineSummary = document.createElement("summary");
-    timelineSummary.textContent = "Process timeline";
-    timelineSection.append(timelineSummary, timeline);
-    panel.append(timelineSection);
-  }
-  parent.append(panel);
-}
-
-function appendMessage(role, text, matches = [], mode = "answer", process = null) {
+function appendMessage(role, text, matches = [], mode = "local-search") {
   const message = document.createElement("div");
   message.className = `message ${role === "user" ? "user-message" : "assistant-message"}`;
   const avatar = document.createElement("div");
@@ -406,32 +317,27 @@ function appendMessage(role, text, matches = [], mode = "answer", process = null
   meta.className = "message-meta";
   meta.textContent = role === "user"
     ? "YOU · NOW"
-    : mode === "error"
-      ? "LOCAL MODEL · ERROR"
-      : matches.length
-        ? `LOCAL ${activeModel.toUpperCase()} · LOCAL SOURCES`
-        : `LOCAL ${activeModel.toUpperCase()} · NO MATCHING FILES`;
+    : mode === "local-llm"
+      ? `LOCAL ${activeModel.toUpperCase()} · SOURCE-GROUNDED`
+      : mode === "local-tools"
+        ? "LOCAL OFFLINE MAP"
+        : "LOCAL SEARCH · NO LLM";
   content.append(meta);
 
   const body = document.createElement(role === "user" ? "div" : "p");
   if (role === "user") body.className = "message-bubble";
-  if (role === "user") {
-    body.textContent = text;
-  } else {
-    appendAnswerWithCitations(body, text, matches);
-  }
+  body.textContent = text;
   content.append(body);
 
   if (role === "assistant" && matches.length) {
     const citations = document.createElement("div");
     citations.className = "citation-row";
     matches.forEach((article, index) => {
-      const citation = document.createElement("a");
+      const citation = document.createElement("button");
+      citation.type = "button";
       citation.className = "citation";
-      citation.href = articleSourceHref(article);
-      citation.target = "_blank";
-      citation.rel = "noopener noreferrer";
-      citation.textContent = `${article.citation || `[S${index + 1}]`} ${article.title || article.section} ↗`;
+      citation.textContent = `[S${index + 1}] ${article.section || article.title} ↗`;
+      citation.addEventListener("click", () => showArticle(article));
       citations.append(citation);
     });
     content.append(citations);
@@ -439,13 +345,13 @@ function appendMessage(role, text, matches = [], mode = "answer", process = null
   if (role === "assistant") {
     const note = document.createElement("div");
     note.className = "answer-note";
-    note.textContent = mode === "error"
-      ? "ⓘ Check that Ollama is running and both the chat and embedding models are downloaded."
-      : matches.length
-        ? "ⓘ Generated by the local model from retrieved passages; citations link to verified gov.pl sources when available."
-        : "ⓘ No matching local files. This general-knowledge answer is not verified against local sources.";
+    note.textContent =
+      mode === "local-llm"
+        ? "ⓘ Generated locally from matched local passages."
+        : mode === "local-tools"
+          ? "ⓘ Calculated locally with offline map data."
+          : "ⓘ Search excerpts only; the local model is not connected.";
     content.append(note);
-    appendProcessPanel(content, process);
   }
   message.append(avatar, content);
   conversation.append(message);
@@ -458,28 +364,14 @@ async function searchArticles(query) {
   renderArticles(response.articles);
 }
 
-input.addEventListener("keydown", (event) => {
-  if (
-    event.key === "Enter" &&
-    !event.shiftKey &&
-    !event.isComposing &&
-    event.keyCode !== 229
-  ) {
-    event.preventDefault();
-    form.requestSubmit();
-  }
-});
-
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const sendButton = form.querySelector(".send-button");
-  if (sendButton.disabled) return;
   const text = input.value.trim();
   if (!text) return;
   appendMessage("user", text);
   input.value = "";
+  const sendButton = form.querySelector(".send-button");
   sendButton.disabled = true;
-  const removeThinkingIndicator = appendThinkingIndicator();
   try {
     const response = await requestJson("/api/chat", {
       method: "POST",
@@ -487,27 +379,21 @@ form.addEventListener("submit", async (event) => {
       body: JSON.stringify({ message: text }),
     });
     if (response.mode === "local-llm") {
-      setModelStatus({
-        llm_connected: true,
-        model_available: true,
-        model: activeModel,
-      });
+      setModelStatus(true);
+    } else if (response.mode === "local-search") {
+      setModelStatus(false);
     }
     if (response.routes?.length) renderRoute(response.routes[response.routes.length - 1]);
     renderArticles(response.articles);
-    removeThinkingIndicator();
-    appendMessage("assistant", response.answer, response.articles, "answer", response.process);
-  } catch (error) {
-    removeThinkingIndicator();
     appendMessage(
       "assistant",
-      `Local backend error: ${error.message}`,
-      error.payload?.articles || [],
-      "error",
-      error.payload?.process,
+      response.answer,
+      response.articles,
+      response.mode
     );
+  } catch (error) {
+    appendMessage("assistant", `Local backend error: ${error.message}`);
   } finally {
-    removeThinkingIndicator();
     sendButton.disabled = false;
     input.focus();
   }
@@ -550,16 +436,6 @@ filter.addEventListener("input", () => {
   }, 180);
 });
 
-document.querySelectorAll(".map-zoom-controls button").forEach((button) => {
-  button.addEventListener("click", () => {
-    const map = document.querySelector(".map-art");
-    const current = Number(map.dataset.zoom || "1");
-    const next = button.textContent === "+" ? Math.min(current + 0.1, 1.5) : Math.max(current - 0.1, 0.8);
-    map.dataset.zoom = String(next);
-    map.style.transform = `scale(${next})`;
-  });
-});
-
 document.querySelector("#route-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const origin = document.querySelector("#route-origin").value.trim();
@@ -588,20 +464,15 @@ document.querySelector("#route-form").addEventListener("submit", async (event) =
 
 requestJson("/api/health")
   .then((health) => {
-    setModelStatus(health);
+    setModelStatus(
+      health.model_available,
+      health.model || "qwen3:1.7b",
+      health.error,
+    );
   })
   .catch(() => {
-    setModelStatus({
-      llm_connected: false,
-      model_available: false,
-      error: "Local backend unavailable",
-    });
+    setModelStatus(false);
     backendStatus.textContent = "Local backend unavailable";
   });
 
-requestJson("/api/map")
-  .then(renderOsmMap)
-  .catch((error) => {
-    document.querySelector("#map-status").textContent = "Warsaw OSM map unavailable";
-    document.querySelector("#map-scale").textContent = error.message;
-  });
+initializeOsmMap();

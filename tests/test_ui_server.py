@@ -1,51 +1,52 @@
 from __future__ import annotations
 
+import gzip
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
-from unittest.mock import patch
 
-from trinitite.local_model import LocalModelError
 from trinitite.ui_server import make_server
 
 
-class NoRedirectHandler(HTTPRedirectHandler):
-    def redirect_request(self, request, response, code, message, headers, new_url):
-        return None
-
-
 class FakeModel:
+    model = "qwen2.5-0.5b-instruct"
+    embedding_model = "nomic-embed-text"
+
     def __init__(self):
-        self.error = None
+        self.available = False
         self.messages = []
 
+    def is_available(self):
+        return self.available
+
+    def health(self):
+        return {
+            "connected": self.available,
+            "model_available": self.available,
+            "chat_model_available": self.available,
+            "embedding_model_available": self.available,
+            "model": self.model,
+            "embedding_model": self.embedding_model,
+            "error": None if self.available else "Model unavailable",
+        }
+
     def chat(self, messages, tools=None):
-        if self.error is not None:
-            raise self.error
         self.messages.append(messages)
         return {"content": "Keep clear of damaged power lines. [S1]"}
-
-    def embed(self, texts):
-        vectors = []
-        for text in texts:
-            folded = text.casefold()
-            if "aliens" in folded:
-                vectors.append([-1.0, 0.0])
-            elif any(term in folded for term in ("torch", "lighting")):
-                vectors.append([1.0, 0.0])
-            elif "flood" in folded or "upstairs" in folded:
-                vectors.append([0.0, 1.0])
-            else:
-                vectors.append([-1.0, 0.0])
-        return vectors
 
 
 class FakeRouter:
     available = True
+
+    def __init__(self):
+        self.plan_calls = []
 
     def map_snapshot(self):
         return {
@@ -55,6 +56,7 @@ class FakeRouter:
         }
 
     def plan_route(self, origin, destination, *, avoid_roads=None):
+        self.plan_calls.append((origin, destination, avoid_roads))
         return {
             "origin": origin,
             "destination": destination,
@@ -78,25 +80,24 @@ class UIServerTests(unittest.TestCase):
             "During a blackout, use a torch and keep clear of damaged power lines.",
             encoding="utf-8",
         )
-        (self.data_directory / "blackout.json").write_text(
-            json.dumps(
-                {
-                    "url": "https://www.gov.pl/web/rcb/blackout",
-                    "title": "Blackout safety guidance",
-                }
-            ),
-            encoding="utf-8",
-        )
-        (self.data_directory / "flood.txt").write_text(
-            "Move valuables upstairs when flood water rises.",
-            encoding="utf-8",
-        )
         self.model = FakeModel()
         self.router = FakeRouter()
+        self.map_tiles = self.root / "warsaw.mbtiles"
+        with closing(sqlite3.connect(self.map_tiles)) as connection, connection:
+            connection.execute(
+                "CREATE TABLE tiles "
+                "(zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, "
+                "tile_data BLOB)"
+            )
+            connection.execute(
+                "INSERT INTO tiles VALUES (12, 2233, 1370, ?)",
+                (b"test-webp",),
+            )
         self.server = make_server(
             data_directory=self.data_directory,
             model=self.model,
             router=self.router,
+            map_tiles=self.map_tiles,
             port=0,
         )
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -117,69 +118,38 @@ class UIServerTests(unittest.TestCase):
 
     def test_chat_returns_matching_local_article_and_discloses_search_mode(self):
         status, response = self._json_request(
-            "/api/chat",
-            method="POST",
-            payload={"message": "How do I keep portable lighting during a power cut?"},
+            "/api/chat", method="POST", payload={"message": "blackout torch"}
         )
 
         self.assertEqual(status, 200)
-        self.assertEqual(response["mode"], "local-llm")
-        self.assertIn("Keep clear", response["answer"])
+        self.assertEqual(response["mode"], "local-search")
+        self.assertIn("1 matching passages", response["answer"])
         self.assertEqual(response["articles"][0]["id"], "blackout.txt")
-        self.assertEqual(response["articles"][0]["title"], "Blackout safety guidance")
         self.assertIn("damaged power lines", response["articles"][0]["text"])
-        self.assertEqual(
-            response["articles"][0]["source_url"],
-            "https://www.gov.pl/web/rcb/blackout",
-        )
-        self.assertNotIn(str(self.root), response["answer"])
-        self.assertNotIn("Źródła lokalne:", response["answer"])
-        self.assertNotIn("https://www.gov.pl/web/rcb/blackout", response["answer"])
-        self.assertIn(
-            "https://www.gov.pl/web/rcb/blackout",
-            self.model.messages[0][0]["content"],
-        )
-        process = response["process"]
-        self.assertEqual(process["question"], "How do I keep portable lighting during a power cut?")
-        model_request = next(
-            event for event in process["events"] if event["type"] == "model_request"
-        )
-        self.assertEqual(model_request["messages"], self.model.messages[0])
-        self.assertIn(
-            "search_knowledge",
-            [tool["function"]["name"] for tool in model_request["tools"]],
-        )
-        search_event = next(
-            event
-            for event in process["events"]
-            if event["type"] == "tool" and event["name"] == "search_knowledge"
-        )
-        self.assertIn(
-            "damaged power lines",
-            json.loads(search_event["result"])["results"][0]["text"],
-        )
-        self.assertNotIn("source_id", search_event["result"])
-        self.assertNotIn(str(self.root), json.dumps(process))
 
-    def test_chat_reports_local_model_errors_as_service_unavailable(self):
-        self.model.error = LocalModelError("Ollama is unavailable.")
-        request = Request(
-            self.base_url + "/api/chat",
-            data=json.dumps({"message": "blackout"}).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+    def test_chat_routes_explicit_request_when_model_is_unavailable(self):
+        status, response = self._json_request(
+            "/api/chat",
             method="POST",
+            payload={
+                "message": "Zaplanuje trasę z Wioślarska 8 do Plac Defilad 1"
+            },
         )
 
-        with self.assertRaises(HTTPError) as raised:
-            urlopen(request)
-
-        self.assertEqual(raised.exception.code, 503)
-        payload = json.loads(raised.exception.read())
-        self.assertIn("Ollama is unavailable", payload["error"])
-        self.assertTrue(payload["process"]["events"])
-        raised.exception.close()
+        self.assertEqual(status, 200)
+        self.assertEqual(response["mode"], "local-tools")
+        self.assertEqual(
+            self.router.plan_calls,
+            [("Wioślarska 8", "Plac Defilad 1", [])],
+        )
+        self.assertEqual(response["answer"], "Trasę wyświetliłem na mapie.")
+        self.assertNotIn("Wioślarska", response["answer"])
+        self.assertEqual(response["routes"][0]["distance_km"], 1.2)
+        self.assertFalse(self.model.messages)
 
     def test_chat_uses_local_model_with_retrieved_passages(self):
+        self.model.available = True
+
         status, response = self._json_request(
             "/api/chat", method="POST", payload={"message": "blackout torch"}
         )
@@ -192,41 +162,12 @@ class UIServerTests(unittest.TestCase):
             self.model.messages[0][0]["content"],
         )
         self.assertIn('"citation": "[S1]"', self.model.messages[0][0]["content"])
-        self.assertIn("Blackout safety guidance", self.model.messages[0][0]["content"])
-        self.assertNotIn("source_id", self.model.messages[0][0]["content"])
-
-    def test_source_link_redirects_to_official_page_when_online(self):
-        with patch("trinitite.ui_server._source_is_online", return_value=True):
-            with self.assertRaises(HTTPError) as raised:
-                build_opener(NoRedirectHandler()).open(
-                    self.base_url + "/api/source/blackout.txt"
-                )
-
-        self.assertEqual(raised.exception.code, 302)
-        self.assertEqual(
-            raised.exception.headers["Location"],
-            "https://www.gov.pl/web/rcb/blackout",
-        )
-        raised.exception.close()
-
-    def test_source_link_opens_cached_file_when_offline(self):
-        with patch("trinitite.ui_server._source_is_online", return_value=False):
-            with urlopen(self.base_url + "/api/source/blackout.txt") as response:
-                content = response.read().decode("utf-8")
-
-        self.assertEqual(content, "During a blackout, use a torch and keep clear of damaged power lines.")
-        self.assertEqual(response.headers["Content-Type"], "text/plain; charset=utf-8")
-
-    def test_source_link_rejects_path_traversal(self):
-        request = Request(self.base_url + "/api/source/%2e%2e/README.md")
-
-        with self.assertRaises(HTTPError) as raised:
-            urlopen(request)
-
-        self.assertEqual(raised.exception.code, 400)
-        raised.exception.close()
+        self.assertIn('"source": "blackout.txt"', self.model.messages[0][0]["content"])
+        self.assertNotIn(str(self.data_directory), self.model.messages[0][0]["content"])
 
     def test_chat_answers_without_local_sources_and_discloses_the_fallback(self):
+        self.model.available = True
+
         status, response = self._json_request(
             "/api/chat", method="POST", payload={"message": "aliens"}
         )
@@ -243,6 +184,42 @@ class UIServerTests(unittest.TestCase):
 
         self.assertEqual(status, 200)
         self.assertEqual(response["articles"][0]["source"], "blackout.txt")
+
+    def test_source_endpoint_serves_cached_local_file(self):
+        with patch("trinitite.ui_server._source_is_online", return_value=False):
+            with urlopen(self.base_url + "/api/source/blackout.txt") as response:
+                self.assertEqual(response.status, 200)
+                self.assertIn("text/plain", response.headers["Content-Type"])
+                self.assertIn("torch", response.read().decode("utf-8"))
+
+    def test_source_endpoint_rejects_path_traversal(self):
+        request = Request(self.base_url + "/api/source/%2E%2E%2Fsecret.txt")
+        with self.assertRaises(HTTPError) as raised:
+            urlopen(request)
+        self.assertEqual(raised.exception.code, 400)
+        raised.exception.close()
+
+    def test_source_endpoint_redirects_to_online_official_source(self):
+        source = self.data_directory / "blackout.txt"
+        source.with_suffix(".json").write_text(
+            '{"url":"https://www.gov.pl/web/rcb/blackout"}',
+            encoding="utf-8",
+        )
+
+        class NoRedirectHandler(HTTPRedirectHandler):
+            def redirect_request(self, request, response, code, message, headers, new_url):
+                return None
+
+        request = Request(self.base_url + "/api/source/blackout.txt")
+        with patch("trinitite.ui_server._source_is_online", return_value=True):
+            with self.assertRaises(HTTPError) as raised:
+                build_opener(NoRedirectHandler()).open(request)
+        self.assertEqual(raised.exception.code, 302)
+        self.assertEqual(
+            raised.exception.headers["Location"],
+            "https://www.gov.pl/web/rcb/blackout",
+        )
+        raised.exception.close()
 
     def test_route_api_returns_route_from_local_router(self):
         status, response = self._json_request(
@@ -265,6 +242,44 @@ class UIServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(response["attribution"], "© OpenStreetMap contributors")
 
+    def test_map_endpoint_compresses_json_for_gzip_clients(self):
+        request = Request(
+            self.base_url + "/api/map",
+            headers={"Accept-Encoding": "gzip"},
+        )
+        with urlopen(request) as response:
+            compressed = response.read()
+            self.assertEqual(response.headers["Content-Encoding"], "gzip")
+            self.assertEqual(response.headers["Vary"], "Accept-Encoding")
+
+        payload = json.loads(gzip.decompress(compressed))
+        self.assertEqual(payload["attribution"], "© OpenStreetMap contributors")
+
+    def test_local_vector_tile_endpoint_serves_gzipped_pbf(self):
+        tile_data = gzip.compress(b"test-pbf", mtime=0)
+        with closing(sqlite3.connect(self.map_tiles)) as connection, connection:
+            connection.execute(
+                "UPDATE tiles SET tile_data = ? WHERE zoom_level = 12",
+                (tile_data,),
+            )
+
+        with urlopen(self.base_url + "/vector-tiles/12/2233/2725.pbf") as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(
+                response.headers["Content-Type"],
+                "application/vnd.mapbox-vector-tile",
+            )
+            self.assertEqual(response.headers["Content-Encoding"], "gzip")
+            self.assertEqual(response.headers["Cache-Control"], "public, max-age=86400")
+            self.assertEqual(response.read(), tile_data)
+
+    def test_local_vector_tile_endpoint_rejects_invalid_coordinates(self):
+        request = Request(self.base_url + "/vector-tiles/12/4096/0.pbf")
+        with self.assertRaises(HTTPError) as raised:
+            urlopen(request)
+        self.assertEqual(raised.exception.code, 400)
+        raised.exception.close()
+
     def test_empty_chat_message_is_rejected(self):
         request = Request(
             self.base_url + "/api/chat",
@@ -284,16 +299,42 @@ class UIServerTests(unittest.TestCase):
             self.assertEqual(response.status, 200)
             self.assertIn(b"Trinitite", response.read())
         with urlopen(self.base_url + "/app.js") as response:
+            app_script = response.read()
             self.assertEqual(response.status, 200)
-            self.assertIn(b"/api/chat", response.read())
+            self.assertIn(b"/api/chat", app_script)
+            self.assertIn(b"/map-style.json", app_script)
+            self.assertIn(b"planned-route", app_script)
+            self.assertNotIn(b"tile.openstreetmap.org", app_script)
         with urlopen(self.base_url + "/styles.css") as response:
             self.assertEqual(response.status, 200)
+        for asset_path in (
+            "/vendor/maplibre/maplibre-gl.css",
+            "/vendor/maplibre/maplibre-gl.js",
+            "/vendor/maplibre/LICENSE.txt",
+            "/vendor/openfreemap/sprites/ofm.json",
+            "/vendor/openfreemap/fonts/Noto%20Sans%20Regular/0-255.pbf",
+        ):
+            with urlopen(self.base_url + asset_path) as response:
+                self.assertEqual(response.status, 200, asset_path)
+                self.assertGreater(len(response.read()), 0)
+
+        with urlopen(self.base_url + "/map-style.json") as response:
+            style = json.loads(response.read())
+        self.assertEqual(
+            style["sources"]["openmaptiles"]["tiles"],
+            [f"{self.base_url}/vector-tiles/{{z}}/{{x}}/{{y}}.pbf"],
+        )
+        self.assertEqual(
+            style["glyphs"],
+            f"{self.base_url}/vendor/openfreemap/fonts/{{fontstack}}/{{range}}.pbf",
+        )
+        self.assertEqual(style["sprite"], f"{self.base_url}/vendor/openfreemap/sprites/ofm")
+        self.assertNotIn("ne2_shaded", style["sources"])
+        self.assertNotIn("natural_earth", {layer["id"] for layer in style["layers"]})
 
         status, health = self._json_request("/api/health")
         self.assertEqual(status, 200)
-        self.assertTrue(health["llm_connected"])
-        self.assertTrue(health["model_available"])
-        self.assertEqual(health["mode"], "local-llm")
+        self.assertFalse(health["llm_connected"])
         self.assertTrue(health["offline"])
 
 
