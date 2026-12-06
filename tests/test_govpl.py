@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,13 +9,20 @@ from trinitite.govpl import GovPlDownloader
 
 
 class FakeResponse:
-    def __init__(self, content: bytes, content_type: str = "text/html; charset=utf-8") -> None:
+    def __init__(
+        self,
+        content: bytes,
+        content_type: str = "text/html; charset=utf-8",
+        content_disposition: str | None = None,
+    ) -> None:
         self.content = content
         self.headers = {
             "ETag": '"v1"',
             "Last-Modified": "Sat, 05 Dec 2026 12:00:00 GMT",
             "Content-Type": content_type,
         }
+        if content_disposition:
+            self.headers["Content-Disposition"] = content_disposition
 
     def read(self, size: int = -1) -> bytes:
         return self.content[:size]
@@ -89,6 +97,24 @@ class GovPlDownloaderTests(unittest.TestCase):
             self.assertEqual(result.status, "downloaded")
             self.assertEqual(result.path.suffix, ".pdf")
             self.assertEqual(result.path.read_bytes(), pdf)
+
+    def test_persists_human_readable_attachment_title(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            downloader = GovPlDownloader(Path(temporary_directory))
+            pdf = b"%PDF-1.7\nexample"
+            with patch(
+                "trinitite.govpl.urlopen",
+                return_value=FakeResponse(
+                    pdf,
+                    "application/pdf",
+                    'attachment; filename="Poradnik_Bezpieczenstwa.pdf"',
+                ),
+            ):
+                result = downloader.sync_one("https://www.gov.pl/attachment/example-id")
+
+            metadata = json.loads(result.path.with_suffix(".json").read_text())
+
+        self.assertEqual(metadata["title"], "Poradnik Bezpieczenstwa")
 
 
 if __name__ == "__main__":

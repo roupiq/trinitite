@@ -38,9 +38,9 @@ function articleSourceHref(article) {
 }
 
 function showArticle(article) {
-  articleTitle.textContent = article.section || article.title;
+  articleTitle.textContent = article.title || article.section;
   articleExcerpt.textContent = article.text;
-  articleSource.textContent = article.source_url || article.source;
+  articleSource.textContent = article.source_url || article.title || article.source;
   articleSource.href = articleSourceHref(article);
   articleSource.target = "_blank";
   articleSource.rel = "noopener noreferrer";
@@ -103,10 +103,11 @@ function renderArticles(matches) {
     type.textContent = article.source_url ? "OFFICIAL GOV.PL SOURCE" : "LOCAL FILE";
     const title = document.createElement("span");
     title.className = "source-title";
-    title.textContent = article.section || article.title;
+    title.textContent = article.title || article.section;
     const meta = document.createElement("span");
     meta.className = "source-meta";
-    meta.textContent = article.source;
+    meta.textContent =
+      article.section && article.section !== article.title ? article.section : "";
     const matched = document.createElement("span");
     matched.className = "source-match";
     matched.textContent = "MATCHED LOCAL PASSAGE ↗";
@@ -336,10 +337,11 @@ function appendProcessPanel(parent, process) {
     const heading = document.createElement("strong");
     heading.textContent = [
       passage.citation,
-      passage.section || passage.source || "Źródło lokalne",
+      passage.title || passage.section || "Źródło lokalne",
     ].filter(Boolean).join(" · ");
     const source = document.createElement("small");
-    source.textContent = passage.source || "";
+    source.textContent =
+      passage.section && passage.section !== passage.title ? passage.section : "";
     const text = document.createElement("p");
     text.textContent = passage.text || "";
     article.append(heading, source, text);
@@ -429,7 +431,7 @@ function appendMessage(role, text, matches = [], mode = "answer", process = null
       citation.href = articleSourceHref(article);
       citation.target = "_blank";
       citation.rel = "noopener noreferrer";
-      citation.textContent = `${article.citation || `[S${index + 1}]`} ${article.section || article.title} ↗`;
+      citation.textContent = `${article.citation || `[S${index + 1}]`} ${article.title || article.section} ↗`;
       citations.append(citation);
     });
     content.append(citations);

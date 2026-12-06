@@ -5,9 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from email.message import Message
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -75,6 +77,21 @@ class GovPlDownloader:
         self.timeout = timeout
         self.max_bytes = max_bytes
 
+    @staticmethod
+    def _title_from_content_disposition(value: str | None) -> str | None:
+        if not value:
+            return None
+        header = Message()
+        header["Content-Disposition"] = value
+        filename = header.get_filename()
+        if not filename:
+            return None
+        filename = Path(filename.replace("\\", "/")).name
+        title = Path(filename).stem.replace("_", " ").replace("-", " ").strip()
+        if not title or re.fullmatch(r"[0-9a-f -]{16,}", title, re.IGNORECASE):
+            return None
+        return title
+
     def _paths_for(
         self, url: str, content_type: str = "", content: bytes = b""
     ) -> tuple[Path, Path]:
@@ -123,6 +140,9 @@ class GovPlDownloader:
                     etag = response.headers.get("ETag")
                     last_modified = response.headers.get("Last-Modified")
                     content_type = response.headers.get("Content-Type", "")
+                    display_title = self._title_from_content_disposition(
+                        response.headers.get("Content-Disposition")
+                    )
             except HTTPError as error:
                 if error.code == 304 and content_path.is_file():
                     return SyncResult(url, "unchanged", content_path)
@@ -141,6 +161,8 @@ class GovPlDownloader:
                 "last_modified": last_modified,
                 "sha256": hashlib.sha256(content).hexdigest(),
             }
+            if display_title:
+                metadata["title"] = display_title
             _atomic_write(
                 metadata_path,
                 json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8"),

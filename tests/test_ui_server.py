@@ -79,7 +79,12 @@ class UIServerTests(unittest.TestCase):
             encoding="utf-8",
         )
         (self.data_directory / "blackout.json").write_text(
-            json.dumps({"url": "https://www.gov.pl/web/rcb/blackout"}),
+            json.dumps(
+                {
+                    "url": "https://www.gov.pl/web/rcb/blackout",
+                    "title": "Blackout safety guidance",
+                }
+            ),
             encoding="utf-8",
         )
         (self.data_directory / "flood.txt").write_text(
@@ -121,6 +126,7 @@ class UIServerTests(unittest.TestCase):
         self.assertEqual(response["mode"], "local-llm")
         self.assertIn("Keep clear", response["answer"])
         self.assertEqual(response["articles"][0]["id"], "blackout.txt")
+        self.assertEqual(response["articles"][0]["title"], "Blackout safety guidance")
         self.assertIn("damaged power lines", response["articles"][0]["text"])
         self.assertEqual(
             response["articles"][0]["source_url"],
@@ -152,6 +158,7 @@ class UIServerTests(unittest.TestCase):
             "damaged power lines",
             json.loads(search_event["result"])["results"][0]["text"],
         )
+        self.assertNotIn("source_id", search_event["result"])
         self.assertNotIn(str(self.root), json.dumps(process))
 
     def test_chat_reports_local_model_errors_as_service_unavailable(self):
@@ -185,7 +192,8 @@ class UIServerTests(unittest.TestCase):
             self.model.messages[0][0]["content"],
         )
         self.assertIn('"citation": "[S1]"', self.model.messages[0][0]["content"])
-        self.assertIn("blackout.txt", self.model.messages[0][0]["content"])
+        self.assertIn("Blackout safety guidance", self.model.messages[0][0]["content"])
+        self.assertNotIn("source_id", self.model.messages[0][0]["content"])
 
     def test_source_link_redirects_to_official_page_when_online(self):
         with patch("trinitite.ui_server._source_is_online", return_value=True):

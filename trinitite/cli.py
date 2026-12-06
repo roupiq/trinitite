@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "search":
         results = knowledge.search(args.query)
         for result in results:
-            print(f"{result.source} [{result.section}]\n{result.text}\n")
+            print(f"{result.title or result.section} [{result.section}]\n{result.text}\n")
         if not results:
             print("No matching local text sources found.")
         return 0

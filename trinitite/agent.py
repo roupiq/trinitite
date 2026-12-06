@@ -203,7 +203,10 @@ class CrisisAgent:
             "To deterministyczny prototyp wyszukiwania, nie porada wygenerowana przez AI."
         ]
         for result in results:
-            lines.append(f"\nŹródło: {result.source} (sekcja: {result.section})")
+            lines.append(
+                f"\nŹródło: {result.title or result.section} "
+                f"(sekcja: {result.section})"
+            )
             lines.append(result.text)
         return "\n".join(lines)
 
@@ -251,6 +254,7 @@ class CrisisAgent:
             tool_count += 1
             status = "completed"
             result: str
+            trace_result: str | None = None
             if name == "search_knowledge":
                 try:
                     search_query = _required_text(arguments, "query", max_length=500)
@@ -258,10 +262,14 @@ class CrisisAgent:
                     status = "failed"
                     result = json.dumps({"error": str(error)}, ensure_ascii=False)
                 else:
-                    results = await asyncio.to_thread(
-                        self.knowledge.search_semantic, search_query, model.embed
-                    )
-                    serialized_results = []
+                    try:
+                        results = await asyncio.to_thread(
+                            self.knowledge.search_semantic, search_query, model.embed
+                        )
+                    except ValueError as error:
+                        raise LocalModelError(str(error)) from error
+                    model_results = []
+                    trace_results = []
                     for result in results:
                         try:
                             source_id = (
@@ -277,18 +285,23 @@ class CrisisAgent:
                         citation = source_refs.setdefault(
                             result.source, f"S{len(source_refs) + 1}"
                         )
-                        serialized_results.append(
-                            {
-                                "citation": f"[{citation}]",
-                                "source": Path(result.source).name,
-                                "source_id": source_id,
-                                "section": result.section,
-                                "source_url": result.source_url,
-                                "text": result.text,
-                            }
+                        source_result = {
+                            "citation": f"[{citation}]",
+                            "section": result.section,
+                            "title": result.title or result.section,
+                            "source_url": result.source_url,
+                            "text": result.text,
+                        }
+                        model_results.append(source_result)
+                        trace_results.append(
+                            {**source_result, "source_id": source_id}
                         )
                     result = json.dumps(
-                        {"results": serialized_results},
+                        {"results": model_results},
+                        ensure_ascii=False,
+                    )
+                    trace_result = json.dumps(
+                        {"results": trace_results},
                         ensure_ascii=False,
                     )
             elif name == "save_report":
@@ -482,7 +495,9 @@ class CrisisAgent:
                     ensure_ascii=False,
                 )
 
-            await on_tool_update(call_id, name, arguments, result, status)
+            await on_tool_update(
+                call_id, name, arguments, trace_result or result, status
+            )
             return result
 
         initial_search = await execute_tool("search_knowledge", {"query": query})

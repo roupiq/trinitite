@@ -11,15 +11,12 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 from threading import RLock
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from pypdf import PdfReader
 
 from trinitite.local_model import LocalModelError
-
-MIN_SEMANTIC_SIMILARITY = 0.2
-DEFAULT_PASSAGE_SIZE = 600
-DEFAULT_PASSAGE_OVERLAP = 120
+from trinitite.settings import rag_settings
 
 
 class _VisibleTextParser(HTMLParser):
@@ -45,13 +42,19 @@ class _VisibleTextParser(HTMLParser):
         super().__init__()
         self.parts: list[str] = []
         self.headings: list[str] = []
+        self.title_parts: list[str] = []
         self._hidden_stack: list[str] = []
         self._heading_tag: str | None = None
         self._heading_parts: list[str] = []
+        self._inside_title = False
+        self._title_seen = False
         self._article_only = article_only
         self._article_depth = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "title" and not self._title_seen:
+            self._inside_title = True
+            self._title_seen = True
         if self._article_only:
             if tag == "article":
                 self._article_depth += 1
@@ -81,6 +84,8 @@ class _VisibleTextParser(HTMLParser):
             self.parts.append("\n")
 
     def handle_endtag(self, tag: str) -> None:
+        if tag == "title":
+            self._inside_title = False
         if self._article_only:
             if tag == "article" and self._article_depth:
                 self._article_depth -= 1
@@ -104,6 +109,8 @@ class _VisibleTextParser(HTMLParser):
             self.parts.append("\n")
 
     def handle_data(self, data: str) -> None:
+        if self._inside_title:
+            self.title_parts.append(data)
         if (
             not self._hidden_stack
             and (not self._article_only or self._article_depth > 0)
@@ -111,6 +118,65 @@ class _VisibleTextParser(HTMLParser):
             self.parts.append(data)
             if self._heading_tag is not None:
                 self._heading_parts.append(data)
+
+
+class _LinkedDocumentTitleParser(HTMLParser):
+    def __init__(self, base_url: str, target_url: str) -> None:
+        super().__init__()
+        self.base_url = base_url
+        self.target_url = urlsplit(target_url)
+        self.title = ""
+        self._inside_link = False
+        self._link_title = ""
+        self._link_parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        if tag == "a":
+            href = attributes.get("href")
+            if not href:
+                return
+            linked_url = urlsplit(urljoin(self.base_url, href))
+            if (
+                linked_url.scheme.lower() == self.target_url.scheme.lower()
+                and linked_url.netloc.lower() == self.target_url.netloc.lower()
+                and linked_url.path.rstrip("/") == self.target_url.path.rstrip("/")
+                and linked_url.query == self.target_url.query
+            ):
+                self._inside_link = True
+                self._link_title = attributes.get("title") or ""
+                self._link_parts = []
+        elif tag == "img" and self._inside_link:
+            alt = attributes.get("alt")
+            if alt:
+                self._link_parts.append(alt)
+
+    def handle_data(self, data: str) -> None:
+        if self._inside_link:
+            self._link_parts.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self._inside_link:
+            self.title = _clean_title(
+                self._link_title or " ".join(self._link_parts)
+            )
+            self._inside_link = False
+
+
+def _clean_title(value: str) -> str:
+    title = " ".join(value.split())
+    title = re.sub(
+        r"\s*(?:\||–|—|-)\s*(?:Portal\s+)?Gov\.pl\s*$",
+        "",
+        title,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(
+        r"\s*(?:\||–|—|-)\s*Poradnik\s+bezpieczeństwa\s*$",
+        "",
+        title,
+        flags=re.IGNORECASE,
+    )
 
 
 _STOPWORDS = {
@@ -163,6 +229,7 @@ class SearchResult:
     source: str
     section: str
     source_url: str | None = None
+    title: str | None = None
 
 
 EmbeddingFunction = Callable[[list[str]], list[list[float]]]
@@ -189,11 +256,55 @@ class LocalKnowledgeBase:
         self._embedding_lock = RLock()
 
     @staticmethod
-    def _read_document(path: Path) -> tuple[str, str]:
-        section = path.stem
+    def _source_metadata(path: Path) -> dict[str, object]:
+        metadata_path = path.with_suffix(".json")
+        if not metadata_path.is_file():
+            return {}
+        try:
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return {}
+        return metadata if isinstance(metadata, dict) else {}
+
+    @staticmethod
+    def _fallback_title(path: Path, source_url: str | None) -> str:
+        if source_url:
+            slug = Path(urlsplit(source_url).path).name
+            if slug and slug != "attachment" and not re.fullmatch(r"[0-9a-f-]{16,}", slug):
+                return _clean_title(re.sub(r"[-_]+", " ", slug).title())
+        if re.fullmatch(r"[0-9a-f]{16}", path.stem):
+            return "Dokument PDF" if path.suffix.lower() == ".pdf" else "Źródło gov.pl"
+        return _clean_title(path.stem.replace("-", " ").replace("_", " "))
+
+    @staticmethod
+    def _linked_document_title(directory: Path, source_url: str | None) -> str:
+        if not source_url:
+            return ""
+        for html_path in sorted(directory.glob("*.html")):
+            page_url = LocalKnowledgeBase.source_url(html_path)
+            if not page_url:
+                continue
+            parser = _LinkedDocumentTitleParser(page_url, source_url)
+            parser.feed(html_path.read_text(encoding="utf-8", errors="replace"))
+            if parser.title:
+                return parser.title
+        return ""
+
+    @staticmethod
+    def _read_document(path: Path) -> tuple[str, str, str]:
+        metadata = LocalKnowledgeBase._source_metadata(path)
+        metadata_title = metadata.get("title")
+        title = _clean_title(metadata_title) if isinstance(metadata_title, str) else ""
+        source_url = LocalKnowledgeBase.source_url(path)
+        section = ""
         if path.suffix.lower() == ".pdf":
             reader = PdfReader(path)
             text = "\n".join(page.extract_text() or "" for page in reader.pages)
+            pdf_metadata = reader.metadata
+            if not title and pdf_metadata and pdf_metadata.title:
+                title = _clean_title(str(pdf_metadata.title))
+            if not title:
+                title = LocalKnowledgeBase._linked_document_title(path.parent, source_url)
         else:
             text = path.read_text(encoding="utf-8", errors="replace")
         if path.suffix.lower() in {".html", ".htm"}:
@@ -201,20 +312,26 @@ class LocalKnowledgeBase:
             parser.feed(text)
             text = " ".join(parser.parts)
             if parser.headings:
-                section = parser.headings[0]
-        return " ".join(text.split()), section
+                section = _clean_title(parser.headings[0])
+            if not title:
+                title = _clean_title(" ".join(parser.title_parts))
+            if not title and section:
+                title = section
+
+        if not title:
+            title = LocalKnowledgeBase._fallback_title(path, source_url)
+        if not section:
+            section = title if re.fullmatch(r"[0-9a-f]{16}", path.stem) else path.stem
+        return " ".join(text.split()), section, title
 
     @staticmethod
     def source_url(path: Path) -> str | None:
-        metadata_path = path.with_suffix(".json")
-        if not metadata_path.is_file():
-            return None
         try:
-            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-            url = metadata.get("url") if isinstance(metadata, dict) else None
+            metadata = LocalKnowledgeBase._source_metadata(path)
+            url = metadata.get("url")
             parts = urlsplit(url) if isinstance(url, str) else None
             port = parts.port if parts is not None else None
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        except ValueError:
             return None
         hostname = (parts.hostname or "").lower() if parts is not None else ""
         if (
@@ -231,10 +348,14 @@ class LocalKnowledgeBase:
     def passages(
         self,
         *,
-        max_chars: int = DEFAULT_PASSAGE_SIZE,
-        overlap: int = DEFAULT_PASSAGE_OVERLAP,
+        max_chars: int | None = None,
+        overlap: int | None = None,
     ) -> list[SearchResult]:
         """Split local documents into overlapping passages for semantic retrieval."""
+        if max_chars is None or overlap is None:
+            settings = rag_settings()
+            max_chars = settings.chunk_size if max_chars is None else max_chars
+            overlap = settings.chunk_overlap if overlap is None else overlap
         if max_chars < 1 or overlap < 0 or overlap >= max_chars:
             raise ValueError("Passage size must be positive and overlap smaller than size.")
         if not self.directory.exists():
@@ -244,7 +365,7 @@ class LocalKnowledgeBase:
         for path in sorted(self.directory.rglob("*")):
             if not path.is_file() or path.suffix.lower() not in self.SUPPORTED_SUFFIXES:
                 continue
-            text, section = self._read_document(path)
+            text, section, title = self._read_document(path)
             source_url = self.source_url(path)
             start = 0
             while start < len(text):
@@ -261,6 +382,7 @@ class LocalKnowledgeBase:
                             source=str(path),
                             section=section,
                             source_url=source_url,
+                            title=title,
                         )
                     )
                 if end >= len(text):
@@ -275,12 +397,17 @@ class LocalKnowledgeBase:
         query: str,
         embed: EmbeddingFunction,
         *,
-        limit: int = 5,
+        limit: int | None = None,
     ) -> list[SearchResult]:
         """Return the nearest local passages using cosine similarity."""
-        if not query.strip() or limit < 1:
+        if not query.strip() or (limit is not None and limit < 1):
             return []
-        passages = self.passages()
+        settings = rag_settings()
+        result_limit = settings.max_results if limit is None else limit
+        passages = self.passages(
+            max_chars=settings.chunk_size,
+            overlap=settings.chunk_overlap,
+        )
         if not passages:
             return []
 
@@ -317,13 +444,13 @@ class LocalKnowledgeBase:
         results: list[SearchResult] = []
         seen_sources: set[str] = set()
         for similarity, passage in ranked:
-            if similarity < MIN_SEMANTIC_SIMILARITY:
+            if similarity < settings.min_similarity:
                 break
             if passage.source in seen_sources:
                 continue
             results.append(passage)
             seen_sources.add(passage.source)
-            if len(results) == limit:
+            if len(results) == result_limit:
                 break
         return results
 
@@ -339,10 +466,11 @@ class LocalKnowledgeBase:
         results: list[tuple[int, SearchResult]] = []
         if not self.directory.exists():
             return []
+        chunk_size = rag_settings().chunk_size
         for path in sorted(self.directory.rglob("*")):
             if not path.is_file() or path.suffix.lower() not in self.SUPPORTED_SUFFIXES:
                 continue
-            normalized, section = self._read_document(path)
+            normalized, section, title = self._read_document(path)
             body_tokens = Counter(_tokens(normalized))
             heading_tokens = set(_tokens(section))
             score = sum(
@@ -360,10 +488,11 @@ class LocalKnowledgeBase:
                     (
                         score,
                         SearchResult(
-                            text=normalized[start : start + DEFAULT_PASSAGE_SIZE],
+                            text=normalized[start : start + chunk_size],
                             source=str(path),
                             section=section,
                             source_url=self.source_url(path),
+                            title=title,
                         ),
                     )
                 )
