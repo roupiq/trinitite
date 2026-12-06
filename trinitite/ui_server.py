@@ -57,7 +57,7 @@ def _serialize_result(result: SearchResult, knowledge: LocalKnowledgeBase) -> di
         raise ValueError("Search result is outside the local knowledge directory.") from error
     serialized = {
         "id": article_id,
-        "title": source_path.name,
+        "title": result.title or result.section or source_path.name,
         "source": source_path.name,
         "section": result.section,
         "text": result.text,
@@ -380,16 +380,16 @@ def make_server(
                             raise LocalModelError(
                                 "Agent returned an invalid local source."
                             )
-                        source = match.get("source")
                         source_id = match.get("source_id")
                         section = match.get("section")
+                        title = match.get("title")
                         text = match.get("text")
                         source_url = match.get("source_url")
                         citation = match.get("citation")
                         if (
-                            not isinstance(source, str)
-                            or not isinstance(source_id, str)
+                            not isinstance(source_id, str)
                             or not isinstance(section, str)
+                            or not isinstance(title, str)
                             or not isinstance(text, str)
                             or (source_url is not None and not isinstance(source_url, str))
                             or not isinstance(citation, str)
@@ -409,9 +409,13 @@ def make_server(
                             raise LocalModelError(
                                 "Agent returned a source outside the local library."
                             ) from error
-                        if source_path.name != source:
+                        if (
+                            not source_path.is_file()
+                            or source_path.suffix.lower()
+                            not in knowledge.SUPPORTED_SUFFIXES
+                        ):
                             raise LocalModelError(
-                                "Agent returned mismatched local source information."
+                                "Agent returned an unknown local source."
                             )
                         article = _serialize_result(
                             SearchResult(
@@ -419,11 +423,25 @@ def make_server(
                                 source=str(source_path),
                                 section=section,
                                 source_url=source_url,
+                                title=title,
                             ),
                             knowledge,
                         )
                         article["citation"] = citation
                         articles_by_source[article["id"]] = article
+                    event["result"] = json.dumps(
+                        {
+                            "results": [
+                                {
+                                    key: value
+                                    for key, value in match.items()
+                                    if key != "source_id"
+                                }
+                                for match in matches
+                            ]
+                        },
+                        ensure_ascii=False,
+                    )
 
             async def on_model_request(
                 messages: list[dict[str, Any]],

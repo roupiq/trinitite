@@ -49,7 +49,7 @@ class PrototypeTests(unittest.TestCase):
                 "blackout"
             )
 
-            self.assertIn("blackout.html", response)
+            self.assertIn("blackout", response)
             self.assertIn("Prepare a torch", response)
             self.assertNotIn("fake secret", response)
 
@@ -318,6 +318,7 @@ class PrototypeTests(unittest.TestCase):
 
         class FakePdfReader:
             pages = [FakePage()]
+            metadata = type("FakeMetadata", (), {"title": "Poradnik Bezpieczeństwa"})()
 
         with tempfile.TemporaryDirectory() as temporary_directory:
             pdf = Path(temporary_directory) / "safety-guide.pdf"
@@ -328,6 +329,54 @@ class PrototypeTests(unittest.TestCase):
         self.assertEqual(len(passages), 1)
         self.assertIn("battery-powered radio", passages[0].text)
         self.assertEqual(passages[0].section, "safety-guide")
+        self.assertEqual(passages[0].title, "Poradnik Bezpieczeństwa")
+
+    def test_html_source_title_is_extracted_without_exposing_hashed_filename(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            source = Path(temporary_directory) / "d92b4a6f1c8e7390.html"
+            source.write_text(
+                "<html><head><title>Poradnik Bezpieczeństwa | gov.pl</title></head>"
+                "<body><article><h1>Ewakuacja</h1><p>Przygotuj się.</p></article></body></html>",
+                encoding="utf-8",
+            )
+
+            _, section, title = LocalKnowledgeBase._read_document(source)
+
+        self.assertEqual(title, "Poradnik Bezpieczeństwa")
+        self.assertEqual(section, "Ewakuacja")
+        self.assertNotIn(source.stem, title)
+
+    def test_pdf_title_comes_from_official_page_link_when_pdf_has_no_title(self):
+        class FakePage:
+            def extract_text(self):
+                return "Treść poradnika."
+
+        class FakePdfReader:
+            pages = [FakePage()]
+            metadata = type("FakeMetadata", (), {"title": None})()
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            attachment = root / "d9b2c786a4f6b424.pdf"
+            attachment.write_bytes(b"%PDF-1.7")
+            attachment.with_suffix(".json").write_text(
+                '{"url":"https://www.gov.pl/attachment/guide-id"}',
+                encoding="utf-8",
+            )
+            (root / "806fa4dafe1cf582.html").write_text(
+                '<a href="https://www.gov.pl/attachment/guide-id" '
+                'title="Poradnik bezpieczeństwa"><img alt="Poradnik bezpieczeństwa"></a>',
+                encoding="utf-8",
+            )
+            (root / "806fa4dafe1cf582.json").write_text(
+                '{"url":"https://www.gov.pl/web/poradnikbezpieczenstwa"}',
+                encoding="utf-8",
+            )
+            with patch("trinitite.knowledge.PdfReader", return_value=FakePdfReader()):
+                _, section, title = LocalKnowledgeBase._read_document(attachment)
+
+        self.assertEqual(title, "Poradnik bezpieczeństwa")
+        self.assertEqual(section, "Poradnik bezpieczeństwa")
 
     def test_default_rag_passages_are_small_and_keep_document_references(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -358,6 +407,79 @@ class PrototypeTests(unittest.TestCase):
                 for passage in passages
             )
         )
+
+    def test_rag_chunk_size_is_configurable(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            (root / "long.txt").write_text(
+                " ".join(f"Item {index} remains documented." for index in range(40)),
+                encoding="utf-8",
+            )
+            with patch.dict(
+                "os.environ",
+                {
+                    "TRINITITE_RAG_CHUNK_SIZE": "80",
+                    "TRINITITE_RAG_CHUNK_OVERLAP": "10",
+                },
+            ):
+                passages = LocalKnowledgeBase(root).passages()
+
+        self.assertTrue(all(len(passage.text) <= 80 for passage in passages))
+        self.assertGreater(len(passages), 1)
+
+    def test_semantic_threshold_and_result_count_are_configurable(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            (root / "closest.txt").write_text("relevant passage", encoding="utf-8")
+            (root / "weaker.txt").write_text("near passage", encoding="utf-8")
+
+            def embed(texts):
+                vectors = []
+                for text in texts:
+                    folded = text.casefold()
+                    if "relevant" in folded or "query" in folded:
+                        vectors.append([1.0, 0.0])
+                    elif "near" in folded:
+                        vectors.append([0.6, 0.8])
+                    else:
+                        vectors.append([-1.0, 0.0])
+                return vectors
+
+            knowledge = LocalKnowledgeBase(root)
+            with patch.dict(
+                "os.environ",
+                {
+                    "TRINITITE_RAG_MIN_SIMILARITY": "0.7",
+                    "TRINITITE_RAG_MAX_RESULTS": "5",
+                },
+            ):
+                above_threshold = knowledge.search_semantic("query", embed)
+            with patch.dict(
+                "os.environ",
+                {
+                    "TRINITITE_RAG_MIN_SIMILARITY": "0.5",
+                    "TRINITITE_RAG_MAX_RESULTS": "1",
+                },
+            ):
+                capped_results = knowledge.search_semantic("query", embed)
+
+        self.assertEqual(len(above_threshold), 1)
+        self.assertEqual(Path(above_threshold[0].source).name, "closest.txt")
+        self.assertEqual(len(capped_results), 1)
+        self.assertEqual(Path(capped_results[0].source).name, "closest.txt")
+
+    def test_rag_configuration_rejects_invalid_chunk_overlap(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            knowledge = LocalKnowledgeBase(Path(temporary_directory))
+            with patch.dict(
+                "os.environ",
+                {
+                    "TRINITITE_RAG_CHUNK_SIZE": "100",
+                    "TRINITITE_RAG_CHUNK_OVERLAP": "100",
+                },
+            ):
+                with self.assertRaisesRegex(ValueError, "must be smaller than"):
+                    knowledge.passages()
 
     def test_report_is_available_after_reopening_store(self):
         with tempfile.TemporaryDirectory() as temporary_directory:

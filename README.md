@@ -187,6 +187,10 @@ Limity narzędzi na jedną odpowiedź można zmienić przez
 (domyślnie `8`); obie wartości muszą być dodatnimi liczbami całkowitymi.
 Limit wywołań obejmuje początkowe, obowiązkowe wyszukiwanie RAG.
 Przykład: `TRINITITE_MAX_TOOL_ROUNDS=6 TRINITITE_MAX_TOOL_CALLS=12 make ui`.
+Parametry wyszukiwania RAG można dostroić przez `TRINITITE_RAG_MIN_SIMILARITY`
+(domyślnie `0.2`, zakres `-1`–`1`), `TRINITITE_RAG_MAX_RESULTS` (domyślnie
+`5`), `TRINITITE_RAG_CHUNK_SIZE` (domyślnie `600`) i
+`TRINITITE_RAG_CHUNK_OVERLAP` (domyślnie `120`, mniej niż rozmiar fragmentu).
 
 `sync-gov` wykonuje jedną próbę pobrania. `--watch` ponawia ją co 300 sekund
 domyślnie, dopóki proces działa (można uruchomić go w osobnym terminalu).
