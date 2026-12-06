@@ -214,10 +214,11 @@ class CrisisAgent:
         authorize_change: PermissionCallback | None = None,
         history: list[dict[str, str]] | None = None,
     ) -> str:
-        if self.model is None:
-            raise LocalModelError("Lokalny model nie został skonfigurowany.")
         if not query.strip():
             return "Wpisz pytanie lub opis sytuacji."
+        model = self.model
+        if model is None:
+            raise LocalModelError("Lokalny model nie został skonfigurowany.")
         try:
             max_tool_rounds, max_tool_calls = tool_limits()
         except ValueError as error:
@@ -257,19 +258,15 @@ class CrisisAgent:
                     status = "failed"
                     result = json.dumps({"error": str(error)}, ensure_ascii=False)
                 else:
-                    embed = getattr(self.model, "embed", None)
-                    if callable(embed):
-                        try:
-                            results = await asyncio.to_thread(
-                                self.knowledge.search_semantic, search_query, embed
-                            )
-                        except LocalModelError:
-                            results = await asyncio.to_thread(
-                                self.knowledge.search, search_query
-                            )
-                    else:
+                    try:
+                        embedding_model_id = getattr(model, "embedding_model", None)
+                        if not isinstance(embedding_model_id, str):
+                            embedding_model_id = None
                         results = await asyncio.to_thread(
-                            self.knowledge.search, search_query
+                            self.knowledge.search_semantic,
+                            search_query,
+                            model.embed,
+                            embedding_model_id=embedding_model_id,
                         )
                     serialized_results = []
                     for result in results:

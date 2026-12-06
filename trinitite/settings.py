@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_RAG_CANDIDATE_COUNT = 64
+DEFAULT_RAG_EMBED_BATCH_SIZE = 128
 
 
 def data_directory() -> Path:
@@ -15,6 +17,31 @@ def data_directory() -> Path:
     if configured:
         return Path(configured).expanduser()
     return ROOT / "data"
+
+
+def download_limit_bytes() -> int:
+    """Return the configured maximum response size for a source download."""
+    max_megabytes = _positive_integer_setting("TRINITITE_MAX_DOWNLOAD_MB", 30)
+    return max_megabytes * 1_000_000
+
+
+def ignored_http_status_codes() -> frozenset[int]:
+    """Return HTTP response codes that should not fail source synchronization."""
+    setting = "TRINITITE_IGNORED_HTTP_STATUS_CODES"
+    raw_codes = os.environ.get(setting, "403,404,526")
+    try:
+        codes = frozenset(
+            int(code.strip())
+            for code in raw_codes.split(",")
+            if code.strip()
+        )
+    except ValueError as error:
+        raise ValueError(
+            f"{setting} must be a comma-separated list of HTTP status codes."
+        ) from error
+    if any(code < 100 or code > 599 for code in codes):
+        raise ValueError(f"{setting} must contain HTTP status codes from 100 to 599.")
+    return codes
 
 
 def tool_limits() -> tuple[int, int]:
@@ -31,6 +58,8 @@ class RagSettings:
     chunk_overlap: int
     max_results: int
     min_similarity: float
+    candidate_count: int
+    embedding_batch_size: int
 
 
 def rag_settings() -> RagSettings:
@@ -61,6 +90,12 @@ def rag_settings() -> RagSettings:
         chunk_overlap=chunk_overlap,
         max_results=_positive_integer_setting("TRINITITE_RAG_MAX_RESULTS", 5),
         min_similarity=min_similarity,
+        candidate_count=_positive_integer_setting(
+            "TRINITITE_RAG_CANDIDATE_COUNT", DEFAULT_RAG_CANDIDATE_COUNT
+        ),
+        embedding_batch_size=_positive_integer_setting(
+            "TRINITITE_RAG_EMBED_BATCH_SIZE", DEFAULT_RAG_EMBED_BATCH_SIZE
+        ),
     )
 
 

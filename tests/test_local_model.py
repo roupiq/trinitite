@@ -46,12 +46,45 @@ class OllamaClientTests(unittest.TestCase):
                 "tools_supported": True,
             },
         )
-        self.assertEqual(request.call_args.args[0], "/api/chat")
-        self.assertEqual(request.call_args.kwargs["payload"]["model"], self.client.model)
-        self.assertEqual(request.call_args.kwargs["payload"]["messages"], messages)
-        self.assertEqual(request.call_args.kwargs["payload"]["tools"], tools)
-        self.assertEqual(
-            request.call_args.kwargs["payload"]["options"]["num_ctx"], 8192
+        messages = [{"role": "user", "content": "blackout"}]
+        tools = [{"type": "function"}]
+
+        with patch("trinitite.local_model.build_opener", return_value=opener):
+            model = OllamaChatModel()
+            response = model.chat(messages, tools)
+
+        request = opener.open.call_args.args[0]
+        payload = json.loads(request.data)
+        self.assertEqual(request.full_url, "http://127.0.0.1:11434/api/chat")
+        self.assertEqual(payload["model"], "llama3.2:1b")
+        self.assertEqual(payload["messages"], messages)
+        self.assertEqual(payload["tools"], tools)
+        self.assertFalse(payload["stream"])
+        self.assertNotIn("think", payload)
+        self.assertEqual(response["tool_calls"], [tool_call])
+
+    def test_qwen3_chat_disables_slow_thinking_mode(self):
+        opener = Mock()
+        opener.open.return_value = FakeResponse(
+            {"message": {"content": "Cześć", "tool_calls": []}}
+        )
+
+        with patch("trinitite.local_model.build_opener", return_value=opener):
+            OllamaChatModel(model="qwen3:1.7b").chat(
+                [{"role": "user", "content": "Cześć"}], []
+            )
+
+        payload = json.loads(opener.open.call_args.args[0].data)
+        self.assertFalse(payload["think"])
+
+    def test_remote_ollama_url_is_rejected(self):
+        with self.assertRaises(LocalModelError):
+            OllamaChatModel(base_url="http://example.com:11434")
+
+    def test_embed_sends_passages_to_the_configured_local_embedding_model(self):
+        opener = Mock()
+        opener.open.return_value = FakeResponse(
+            {"embeddings": [[0.1, 0.2], [0.3, 0.4]]}
         )
 
     def test_remote_ollama_endpoint_is_rejected(self):

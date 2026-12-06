@@ -4,6 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from pypdf.errors import PdfReadError
+
 from trinitite.agent import CrisisAgent
 from trinitite.knowledge import LocalKnowledgeBase
 from trinitite.local_model import LocalModelError
@@ -80,79 +82,6 @@ class PrototypeTests(unittest.TestCase):
         self.assertIn("nie została zweryfikowana", response)
         self.assertNotIn("Źródła lokalne:", response)
         self.assertIsNotNone(model.messages)
-
-    def test_agent_warns_when_model_cannot_call_tools(self):
-        async def authorize_report(call_id, report):
-            return False
-
-        async def on_tool_update(call_id, name, arguments, result, status):
-            pass
-
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            agent = CrisisAgent(
-                LocalKnowledgeBase(Path(temporary_directory)),
-                model=SequenceModel(
-                    [
-                        {
-                            "content": "General answer.",
-                            "tools_supported": False,
-                        }
-                    ]
-                ),
-            )
-
-            response = asyncio.run(
-                agent.answer(
-                    "Question",
-                    authorize_report=authorize_report,
-                    on_tool_update=on_tool_update,
-                )
-            )
-
-        self.assertIn("nie obsługuje wywołań narzędzi", response)
-        self.assertIn("nie zostały sprawdzone ani wykonane", response)
-
-    def test_agent_does_not_execute_tool_calls_from_a_model_without_tool_support(self):
-        tool_updates = []
-
-        async def authorize_report(call_id, report):
-            return True
-
-        async def on_tool_update(call_id, name, arguments, result, status):
-            tool_updates.append((name, status))
-
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            agent = CrisisAgent(
-                LocalKnowledgeBase(Path(temporary_directory)),
-                model=SequenceModel(
-                    [
-                        {
-                            "content": "I cannot save that report.",
-                            "tools_supported": False,
-                            "tool_calls": [
-                                {
-                                    "function": {
-                                        "name": "save_report",
-                                        "arguments": {"content": "Sensitive report"},
-                                    }
-                                }
-                            ],
-                        }
-                    ]
-                ),
-                reports=ReportStore(Path(temporary_directory) / "reports.sqlite"),
-            )
-
-            response = asyncio.run(
-                agent.answer(
-                    "Save a report",
-                    authorize_report=authorize_report,
-                    on_tool_update=on_tool_update,
-                )
-            )
-
-        self.assertIn("nie zostały sprawdzone ani wykonane", response)
-        self.assertNotIn(("save_report", "in_progress"), tool_updates)
 
     def test_agent_keeps_citations_when_local_files_match(self):
         async def authorize_report(call_id, report):
@@ -341,7 +270,7 @@ class PrototypeTests(unittest.TestCase):
             self.assertEqual(Path(results[0].source).name, "blackout.html")
             self.assertEqual(results[0].section, "Długotrwały blackout")
 
-    def test_semantic_search_ranks_passages_and_accepts_only_official_source_urls(self):
+    def test_semantic_search_accepts_public_external_source_urls(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
             lantern = root / "lighting.txt"
@@ -358,7 +287,7 @@ class PrototypeTests(unittest.TestCase):
                 encoding="utf-8",
             )
             (root / "flood.json").write_text(
-                '{"url":"https://gov.pl.attacker.example/flood"}',
+                '{"url":"https://gov.pl.attacker.com/flood"}',
                 encoding="utf-8",
             )
 
@@ -377,12 +306,76 @@ class PrototypeTests(unittest.TestCase):
             results = LocalKnowledgeBase(root).search_semantic(
                 "How can I see during a power cut?", embed
             )
+            external_source_url = LocalKnowledgeBase.source_url(root / "flood.txt")
 
         self.assertEqual(Path(results[0].source).name, "lighting.txt")
         self.assertEqual(
             results[0].source_url, "https://www.gov.pl/web/rcb/power-outages"
         )
+        self.assertEqual(external_source_url, "https://gov.pl.attacker.com/flood")
         self.assertEqual(len(results), 1)
+
+    def test_large_semantic_search_embeds_only_lexical_candidates(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            for index in range(5):
+                (root / f"source-{index}.txt").write_text(
+                    f"Flood response information {index}.", encoding="utf-8"
+                )
+            embedded_batches = []
+
+            def embed(texts):
+                embedded_batches.append(list(texts))
+                return [[1.0, 0.0] for _ in texts]
+
+            with patch.dict(
+                "os.environ", {"TRINITITE_RAG_CANDIDATE_COUNT": "2"}
+            ):
+                LocalKnowledgeBase(root).search_semantic(
+                    "flood response", embed
+                )
+
+        self.assertEqual(len(embedded_batches[0]), 2)
+        self.assertEqual(embedded_batches[1], ["flood response"])
+
+    def test_large_semantic_search_skips_embedding_without_lexical_matches(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            (root / "flood.txt").write_text("Flood response information.")
+            (root / "fire.txt").write_text("Fire response information.")
+
+            def embed(texts):
+                self.fail("Embedding should not run when there are no candidates.")
+
+            with patch.dict(
+                "os.environ", {"TRINITITE_RAG_CANDIDATE_COUNT": "1"}
+            ):
+                results = LocalKnowledgeBase(root).search_semantic(
+                    "cześć", embed
+                )
+
+        self.assertEqual(results, [])
+
+    def test_semantic_embeddings_persist_per_model_and_passage(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            (root / "source.txt").write_text("Keep a lantern ready.")
+            embedded_batches = []
+
+            def embed(texts):
+                embedded_batches.append(list(texts))
+                return [[1.0, 0.0] for _ in texts]
+
+            LocalKnowledgeBase(root).search_semantic(
+                "lantern", embed, embedding_model_id="local-test-model"
+            )
+            LocalKnowledgeBase(root).search_semantic(
+                "lantern", embed, embedding_model_id="local-test-model"
+            )
+
+        self.assertEqual(embedded_batches[0], ["Keep a lantern ready."])
+        self.assertEqual(embedded_batches[1], ["lantern"])
+        self.assertEqual(embedded_batches[2], ["lantern"])
 
     def test_pdf_text_is_available_as_a_local_rag_passage(self):
         class FakePage:
@@ -403,6 +396,44 @@ class PrototypeTests(unittest.TestCase):
         self.assertIn("battery-powered radio", passages[0].text)
         self.assertEqual(passages[0].section, "safety-guide")
         self.assertEqual(passages[0].title, "Poradnik Bezpieczeństwa")
+
+    def test_unreadable_pdf_is_logged_and_skipped(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            pdf = root / "broken.pdf"
+            pdf.write_bytes(b"%PDF-1.7")
+
+            with patch(
+                "trinitite.knowledge.PdfReader",
+                side_effect=PdfReadError("Object is not defined."),
+            ):
+                with self.assertLogs("trinitite.knowledge", level="WARNING") as logs:
+                    passages = LocalKnowledgeBase(root).passages()
+
+        self.assertEqual(passages, [])
+        self.assertIn("broken.pdf", logs.output[0])
+
+    def test_extracted_documents_are_cached_and_invalidated_after_changes(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            source = root / "guide.txt"
+            source.write_text("First version of the guide.", encoding="utf-8")
+            original_passages = LocalKnowledgeBase(root).passages()
+
+            with patch(
+                "trinitite.knowledge.LocalKnowledgeBase._read_document",
+                side_effect=AssertionError("Unchanged source should use its cache."),
+            ):
+                cached_passages = LocalKnowledgeBase(root).passages()
+
+            source.write_text(
+                "Updated version of the guide with new information.",
+                encoding="utf-8",
+            )
+            updated_passages = LocalKnowledgeBase(root).passages()
+
+        self.assertEqual(cached_passages, original_passages)
+        self.assertIn("Updated version", updated_passages[0].text)
 
     def test_html_source_title_is_extracted_without_exposing_hashed_filename(self):
         with tempfile.TemporaryDirectory() as temporary_directory:

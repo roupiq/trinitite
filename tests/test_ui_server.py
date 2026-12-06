@@ -97,6 +97,7 @@ class UIServerTests(unittest.TestCase):
             data_directory=self.data_directory,
             model=self.model,
             router=self.router,
+            allowed_source_urls={"https://www.gov.pl/web/rcb/blackout"},
             map_tiles=self.map_tiles,
             port=0,
         )
