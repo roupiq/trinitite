@@ -19,9 +19,8 @@ let articles = [];
 let searchTimer;
 let activeModel = "qwen3:1.7b";
 let osmMap;
-let tileLayer;
-let routeLayer;
-let routeRenderer;
+let routeSource;
+let routeLayersReady = false;
 let pendingRoute;
 const DEFAULT_MAP_CENTER = [52.2297, 21.0122];
 const DEFAULT_MAP_ZOOM = 12;
@@ -103,61 +102,101 @@ function setModelStatus(connected, model = "Qwen2.5") {
 
 function initializeOsmMap() {
   const mapStatus = document.querySelector("#map-status");
-  mapStatus.textContent = "Loading local OpenStreetMap tiles…";
-  osmMap = L.map(mapElement, {
-    center: DEFAULT_MAP_CENTER,
+  mapStatus.textContent = "Loading local OpenFreeMap vector tiles…";
+  osmMap = new maplibregl.Map({
+    container: mapElement,
+    style: new URL("/map-style.json", window.location.href).href,
+    center: [DEFAULT_MAP_CENTER[1], DEFAULT_MAP_CENTER[0]],
     zoom: DEFAULT_MAP_ZOOM,
     minZoom: 8,
     maxZoom: 16,
-    zoomSnap: 1,
-    zoomDelta: 1,
-    wheelPxPerZoomLevel: 60,
-    preferCanvas: true,
-    zoomControl: false,
     attributionControl: false,
+    maxPitch: 0,
   });
-  osmMap.createPane("routePane");
-  osmMap.getPane("routePane").style.zIndex = "450";
-  routeRenderer = L.canvas({ pane: "routePane" });
-  routeLayer = L.layerGroup().addTo(osmMap);
-  tileLayer = L.tileLayer("/tiles/{z}/{x}/{y}.webp", {
-    minZoom: 8,
-    maxZoom: 16,
-    updateWhenIdle: true,
-    keepBuffer: 2,
-    attribution: "© OpenStreetMap contributors",
-  });
-  tileLayer.on("tileload", () => {
-    mapTilesLoaded = true;
-    mapStatus.textContent = "OpenStreetMap · local offline tiles";
+  osmMap.on("load", () => {
+    addRouteLayers();
     updateMapScale();
+    if (pendingRoute) renderRoute(pendingRoute);
   });
-  tileLayer.on("tileerror", () => {
+  osmMap.on("idle", () => {
+    if (mapTilesLoaded || osmMap.queryRenderedFeatures().length === 0) return;
+    mapTilesLoaded = true;
+    mapStatus.textContent = "OpenFreeMap Liberty · local offline vector map";
+  });
+  osmMap.on("error", ({ error }) => {
     if (mapTilesLoaded) return;
-    mapStatus.textContent =
-      "Offline tiles unavailable · build data/osm/warsaw.mbtiles";
+    mapStatus.textContent = `Offline map unavailable: ${error?.message || "Local tile request failed."}`;
   });
   osmMap.on("zoomend", updateMapScale);
-  tileLayer.addTo(osmMap);
-  osmMap.setView(DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM);
-
-  if (pendingRoute) {
-    const route = pendingRoute;
-    pendingRoute = null;
-    renderRoute(route);
-  }
 }
 
 function updateMapScale() {
   const zoom = osmMap ? osmMap.getZoom().toFixed(1) : "—";
-  mapScale.textContent = `Offline OpenStreetMap · zoom ${zoom}`;
+  mapScale.textContent = `Offline OpenFreeMap · zoom ${zoom}`;
+}
+
+function addRouteLayers() {
+  if (!osmMap || !osmMap.isStyleLoaded() || osmMap.getSource("planned-route")) return;
+  const emptyFeatureCollection = { type: "FeatureCollection", features: [] };
+  osmMap.addSource("planned-route", {
+    type: "geojson",
+    data: emptyFeatureCollection,
+  });
+  routeSource = osmMap.getSource("planned-route");
+  const firstSymbolLayer = osmMap.getStyle().layers.find((layer) => layer.type === "symbol")?.id;
+  osmMap.addLayer({
+    id: "planned-route-casing",
+    type: "line",
+    source: "planned-route",
+    layout: {
+      "line-cap": "round",
+      "line-join": "round",
+    },
+    paint: {
+      "line-color": "#fff",
+      "line-width": 9,
+      "line-opacity": 0.95,
+    },
+  }, firstSymbolLayer);
+  osmMap.addLayer({
+    id: "planned-route-line",
+    type: "line",
+    source: "planned-route",
+    layout: {
+      "line-cap": "round",
+      "line-join": "round",
+    },
+    paint: {
+      "line-color": "#307ac2",
+      "line-width": 5,
+      "line-opacity": 1,
+    },
+  }, firstSymbolLayer);
+  osmMap.addLayer({
+    id: "planned-route-endpoints",
+    type: "circle",
+    source: "planned-route",
+    filter: ["==", ["geometry-type"], "Point"],
+    paint: {
+      "circle-radius": 7,
+      "circle-color": ["match", ["get", "kind"], "start", "#278456", "#d75243"],
+      "circle-stroke-color": "#fff",
+      "circle-stroke-width": 2,
+    },
+  }, firstSymbolLayer);
+  routeLayersReady = true;
 }
 
 document.querySelectorAll(".map-zoom-controls button").forEach((button) => {
   button.addEventListener("click", () => {
     if (!osmMap) return;
     if (button.dataset.mapAction === "reset") {
-      osmMap.setView(DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM);
+      osmMap.jumpTo({
+        center: [DEFAULT_MAP_CENTER[1], DEFAULT_MAP_CENTER[0]],
+        zoom: DEFAULT_MAP_ZOOM,
+        bearing: 0,
+        pitch: 0,
+      });
     } else if (button.dataset.mapAction === "zoom-in") {
       osmMap.zoomIn();
     } else {
@@ -173,7 +212,7 @@ function updateMapFullscreenState() {
   mapExpand.setAttribute("aria-label", isFullscreen ? "Exit full screen" : "Expand map");
   mapExpand.title = isFullscreen ? "Exit full screen" : "Expand map";
   mapExpand.setAttribute("aria-pressed", String(isFullscreen));
-  window.requestAnimationFrame(() => osmMap?.invalidateSize({ pan: false }));
+  window.requestAnimationFrame(() => osmMap?.resize());
 }
 
 mapExpand.addEventListener("click", async () => {
@@ -205,53 +244,43 @@ document.addEventListener("keydown", (event) => {
 });
 
 function renderRoute(route) {
-  if (!osmMap || !routeLayer) {
+  if (!osmMap || !routeLayersReady) {
     pendingRoute = route;
     renderRouteDetails(route);
     return;
   }
   pendingRoute = null;
-  routeLayer.clearLayers();
-  const coordinates = route.coordinates;
-  if (coordinates?.length) {
-    L.polyline(coordinates, {
-      color: "#fff",
-      weight: 9,
-      opacity: 0.95,
-      lineCap: "round",
-      lineJoin: "round",
-      interactive: false,
-      renderer: routeRenderer,
-    }).addTo(routeLayer);
-    L.polyline(coordinates, {
-      color: "#307ac2",
-      weight: 5,
-      opacity: 1,
-      lineCap: "round",
-      lineJoin: "round",
-      interactive: false,
-      renderer: routeRenderer,
-    }).addTo(routeLayer);
-    L.circleMarker(coordinates[0], {
-      radius: 7,
-      color: "#fff",
-      weight: 2,
-      fillColor: "#278456",
-      fillOpacity: 1,
-      renderer: routeRenderer,
-    }).addTo(routeLayer);
-    L.circleMarker(coordinates[coordinates.length - 1], {
-      radius: 7,
-      color: "#fff",
-      weight: 2,
-      fillColor: "#d75243",
-      fillOpacity: 1,
-      renderer: routeRenderer,
-    }).addTo(routeLayer);
-    osmMap.fitBounds(L.polyline(coordinates).getBounds(), {
-      padding: [48, 48],
-      maxZoom: 16,
+  const coordinates = (route.coordinates || []).map(([latitude, longitude]) => [
+    longitude,
+    latitude,
+  ]);
+  const features = [];
+  if (coordinates.length >= 2) {
+    features.push({
+      type: "Feature",
+      properties: {},
+      geometry: { type: "LineString", coordinates },
     });
+    features.push(
+      {
+        type: "Feature",
+        properties: { kind: "start" },
+        geometry: { type: "Point", coordinates: coordinates[0] },
+      },
+      {
+        type: "Feature",
+        properties: { kind: "end" },
+        geometry: { type: "Point", coordinates: coordinates.at(-1) },
+      },
+    );
+    routeSource.setData({ type: "FeatureCollection", features });
+    const bounds = coordinates.reduce(
+      (result, coordinate) => result.extend(coordinate),
+      new maplibregl.LngLatBounds(coordinates[0], coordinates[0]),
+    );
+    osmMap.fitBounds(bounds, { padding: 48, maxZoom: 16 });
+  } else {
+    routeSource.setData({ type: "FeatureCollection", features });
   }
   renderRouteDetails(route);
 }

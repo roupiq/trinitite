@@ -8,6 +8,7 @@ import gzip
 import json
 import os
 import sqlite3
+from contextlib import closing
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -21,9 +22,11 @@ from trinitite.routing import RoutePlanningError, WarsawRouter
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_UI_DIRECTORY = ROOT / "ui"
 DEFAULT_OSM_MAP = ROOT / "data" / "osm" / "warsaw_drive.json.gz"
-DEFAULT_MAP_TILES = ROOT / "data" / "osm" / "warsaw.mbtiles"
+DEFAULT_MAP_TILES = ROOT / "data" / "osm" / "warsaw-openfreemap.mbtiles"
+DEFAULT_MAP_STYLE = DEFAULT_UI_DIRECTORY / "vendor" / "openfreemap" / "liberty-style.json"
 MAX_REQUEST_BYTES = 16_384
 MAX_QUERY_LENGTH = 500
+
 
 def _serialize_result(result: SearchResult, knowledge: LocalKnowledgeBase) -> dict[str, str]:
     source_path = Path(result.source).resolve()
@@ -51,7 +54,7 @@ def _read_map_tile(
         return None
     tms_y = (1 << zoom) - 1 - y
     database_uri = f"{database_path.as_uri()}?mode=ro"
-    with sqlite3.connect(database_uri, uri=True) as connection:
+    with closing(sqlite3.connect(database_uri, uri=True)) as connection:
         row = connection.execute(
             """
             SELECT tile_data FROM tiles
@@ -60,6 +63,29 @@ def _read_map_tile(
             (zoom, x, tms_y),
         ).fetchone()
     return row[0] if row else None
+
+
+def _offline_map_style(tile_origin: str) -> dict[str, Any]:
+    style = json.loads(DEFAULT_MAP_STYLE.read_text(encoding="utf-8"))
+    sources = style["sources"]
+    sources.pop("ne2_shaded", None)
+    vector_source = sources["openmaptiles"]
+    vector_source.pop("url", None)
+    vector_source["tiles"] = [f"{tile_origin}/vector-tiles/{{z}}/{{x}}/{{y}}.pbf"]
+    vector_source["minzoom"] = 8
+    vector_source["maxzoom"] = 15
+    vector_source["bounds"] = [20.653, 52.041, 21.408, 52.451]
+    vector_source["attribution"] = (
+        "© OpenFreeMap © OpenMapTiles © OpenStreetMap contributors"
+    )
+    style["sprite"] = f"{tile_origin}/vendor/openfreemap/sprites/ofm"
+    style["glyphs"] = (
+        f"{tile_origin}/vendor/openfreemap/fonts/{{fontstack}}/{{range}}.pbf"
+    )
+    style["layers"] = [
+        layer for layer in style["layers"] if layer.get("id") != "natural_earth"
+    ]
+    return style
 
 
 def make_server(
@@ -159,19 +185,23 @@ def make_server(
                     return
                 self._send_json(200, router.map_snapshot(), compress=True)
                 return
-            if parsed.path.startswith("/tiles/"):
+            if parsed.path == "/map-style.json":
+                request_host = urlsplit(f"//{self.headers['Host']}")
+                tile_origin = f"http://{request_host.hostname}:{self.server.server_port}"
+                self._send_json(200, _offline_map_style(tile_origin))
+                return
+            if parsed.path.startswith("/vector-tiles/"):
                 parts = parsed.path.strip("/").split("/")
                 if (
                     len(parts) != 4
-                    or not parts[3].endswith(".webp")
+                    or not parts[3].endswith(".pbf")
                     or not all(part.isdigit() for part in parts[1:3])
-                    or not parts[1].isdigit()
                 ):
                     self._send_json(400, {"error": "Invalid map tile path."})
                     return
                 zoom = int(parts[1])
                 x = int(parts[2])
-                y_text = parts[3][:-5]
+                y_text = parts[3][:-4]
                 if (
                     not y_text.isdigit()
                     or not 0 <= zoom <= 19
@@ -185,9 +215,11 @@ def make_server(
                     self.send_error(404, "Offline map tile not found.")
                     return
                 self.send_response(200)
-                self.send_header("Content-Type", "image/webp")
+                self.send_header("Content-Type", "application/vnd.mapbox-vector-tile")
                 self.send_header("Content-Length", str(len(tile)))
                 self.send_header("Cache-Control", "public, max-age=86400")
+                if tile.startswith(b"\x1f\x8b"):
+                    self.send_header("Content-Encoding", "gzip")
                 self.end_headers()
                 self.wfile.write(tile)
                 return

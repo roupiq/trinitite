@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#f3f5f2">
     <title>Trinitite — Crisis assistant</title>
-    <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+    <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
     <link rel="stylesheet" href="styles.css">
   </head>
   <body>
@@ -69,7 +69,7 @@
                 <span class="panel-icon map-icon" aria-hidden="true">⌖</span>
                 <div>
                   <h2 id="map-title">Warsaw road map</h2>
-                  <span class="subheading" id="map-status">Loading local OpenStreetMap map…</span>
+                  <span class="subheading" id="map-status">Loading local offline vector map…</span>
                 </div>
               </div>
               <button type="button" class="icon-button map-expand" title="Expand map" aria-label="Expand map" aria-pressed="false">⛶</button>
@@ -83,7 +83,11 @@
               </div>
               <div class="map-legend"><span><i class="legend-road"></i> Offline OSM map</span><span><i class="legend-route"></i> Planned route</span></div>
               <div class="map-scale" id="map-scale">Loading local Warsaw map…</div>
-              <div class="map-attribution" id="map-attribution">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> · ODbL 1.0</div>
+              <div class="map-attribution" id="map-attribution">
+                <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a> ·
+                <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">© OpenMapTiles</a> ·
+                <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a> · ODbL 1.0
+              </div>
             </div>
             <form class="route-form" id="route-form">
               <div class="route-form-grid">
@@ -136,7 +140,7 @@
         <footer class="app-footer"><span>TRINITITE <span>·</span> LOCAL CRISIS ASSISTANT</span><span id="backend-status">Checking local backend…</span></footer>
       </main>
     </div>
-    <script src="/vendor/leaflet/leaflet.js"></script>
+    <script src="/vendor/maplibre/maplibre-gl.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -69,7 +70,7 @@ class UIServerTests(unittest.TestCase):
         self.model = FakeModel()
         self.router = FakeRouter()
         self.map_tiles = self.root / "warsaw.mbtiles"
-        with sqlite3.connect(self.map_tiles) as connection:
+        with closing(sqlite3.connect(self.map_tiles)) as connection, connection:
             connection.execute(
                 "CREATE TABLE tiles "
                 "(zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, "
@@ -204,15 +205,26 @@ class UIServerTests(unittest.TestCase):
         payload = json.loads(gzip.decompress(compressed))
         self.assertEqual(payload["attribution"], "© OpenStreetMap contributors")
 
-    def test_local_tile_endpoint_serves_webp_without_external_sources(self):
-        with urlopen(self.base_url + "/tiles/12/2233/2725.webp") as response:
-            self.assertEqual(response.status, 200)
-            self.assertEqual(response.headers["Content-Type"], "image/webp")
-            self.assertEqual(response.headers["Cache-Control"], "public, max-age=86400")
-            self.assertEqual(response.read(), b"test-webp")
+    def test_local_vector_tile_endpoint_serves_gzipped_pbf(self):
+        tile_data = gzip.compress(b"test-pbf", mtime=0)
+        with closing(sqlite3.connect(self.map_tiles)) as connection, connection:
+            connection.execute(
+                "UPDATE tiles SET tile_data = ? WHERE zoom_level = 12",
+                (tile_data,),
+            )
 
-    def test_local_tile_endpoint_rejects_invalid_coordinates(self):
-        request = Request(self.base_url + "/tiles/12/4096/0.webp")
+        with urlopen(self.base_url + "/vector-tiles/12/2233/2725.pbf") as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(
+                response.headers["Content-Type"],
+                "application/vnd.mapbox-vector-tile",
+            )
+            self.assertEqual(response.headers["Content-Encoding"], "gzip")
+            self.assertEqual(response.headers["Cache-Control"], "public, max-age=86400")
+            self.assertEqual(response.read(), tile_data)
+
+    def test_local_vector_tile_endpoint_rejects_invalid_coordinates(self):
+        request = Request(self.base_url + "/vector-tiles/12/4096/0.pbf")
         with self.assertRaises(HTTPError) as raised:
             urlopen(request)
         self.assertEqual(raised.exception.code, 400)
@@ -240,18 +252,35 @@ class UIServerTests(unittest.TestCase):
             app_script = response.read()
             self.assertEqual(response.status, 200)
             self.assertIn(b"/api/chat", app_script)
-            self.assertIn(b"/tiles/{z}/{x}/{y}.webp", app_script)
+            self.assertIn(b"/map-style.json", app_script)
+            self.assertIn(b"planned-route", app_script)
             self.assertNotIn(b"tile.openstreetmap.org", app_script)
         with urlopen(self.base_url + "/styles.css") as response:
             self.assertEqual(response.status, 200)
         for asset_path in (
-            "/vendor/leaflet/leaflet.css",
-            "/vendor/leaflet/leaflet.js",
-            "/vendor/leaflet/LICENSE",
+            "/vendor/maplibre/maplibre-gl.css",
+            "/vendor/maplibre/maplibre-gl.js",
+            "/vendor/maplibre/LICENSE.txt",
+            "/vendor/openfreemap/sprites/ofm.json",
+            "/vendor/openfreemap/fonts/Noto%20Sans%20Regular/0-255.pbf",
         ):
             with urlopen(self.base_url + asset_path) as response:
                 self.assertEqual(response.status, 200, asset_path)
-                self.assertGreater(int(response.headers["Content-Length"]), 0)
+                self.assertGreater(len(response.read()), 0)
+
+        with urlopen(self.base_url + "/map-style.json") as response:
+            style = json.loads(response.read())
+        self.assertEqual(
+            style["sources"]["openmaptiles"]["tiles"],
+            [f"{self.base_url}/vector-tiles/{{z}}/{{x}}/{{y}}.pbf"],
+        )
+        self.assertEqual(
+            style["glyphs"],
+            f"{self.base_url}/vendor/openfreemap/fonts/{{fontstack}}/{{range}}.pbf",
+        )
+        self.assertEqual(style["sprite"], f"{self.base_url}/vendor/openfreemap/sprites/ofm")
+        self.assertNotIn("ne2_shaded", style["sources"])
+        self.assertNotIn("natural_earth", {layer["id"] for layer in style["layers"]})
 
         status, health = self._json_request("/api/health")
         self.assertEqual(status, 200)

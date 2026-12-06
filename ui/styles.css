@@ -349,20 +349,7 @@ h2 { margin: 0; font: 700 12px "Manrope", sans-serif; letter-spacing: -.1px; }
   background: #f3f1ec;
 }
 .map-renderer { position: absolute; inset: 0; background: #f3f1ec; }
-.street-label-icon { border: 0; background: transparent; }
-.street-label-text {
-  display: block;
-  color: #55534e;
-  font: 500 11px/18px system-ui, sans-serif;
-  text-align: center;
-  text-shadow:
-    -1px -1px 0 #f3f1ec,
-    1px -1px 0 #f3f1ec,
-    -1px 1px 0 #f3f1ec,
-    1px 1px 0 #f3f1ec;
-  transform-origin: center;
-  white-space: nowrap;
-}
+.maplibregl-map { font-family: inherit; }
 .map-zoom-controls {
   position: absolute;
   top: 12px;

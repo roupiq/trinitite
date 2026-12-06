@@ -108,6 +108,9 @@ Otwórz `http://127.0.0.1:8000`. Serwer udostępnia pliki z `ui/` i lokalne
 wyszukiwanie w `data/govpl/`; można wskazać inny katalog przez
 `TRINITITE_DATA_DIR` lub opcję `--data-dir`. Serwer nasłuchuje wyłącznie na
 loopback, a interfejs i API nie wymagają Internetu.
+Przed pierwszym uruchomieniem przygotuj bazę mapy poleceniem
+`bash scripts/build_offline_map.sh`; serwer domyślnie oczekuje pliku
+`data/osm/warsaw-openfreemap.mbtiles`.
 
 Interfejs używa lokalnego Ollama i modelu `qwen3:1.7b`. Model przeszukuje
 lokalne pliki `.txt`, `.md`, `.html` i `.htm`, a odpowiedzi oparte na
@@ -116,56 +119,56 @@ danych, model może odpowiedzieć z wiedzy ogólnej i jawnie zaznacza brak
 lokalnych cytowań. Jawne wyszukiwanie mapy i planowanie tras działają
 deterministycznie także bez dostępnego modelu; trasa jest pokazywana na mapie
 obok rozmowy. Pozostałe zapytania bez Ollama wracają do trybu wyszukiwania
-lokalnego. Interfejs używa lokalnie dołączonej biblioteki Leaflet 1.9.4 oraz
-lokalnie wygenerowanych kafelków WebP w bazie MBTiles. Przeglądarka pobiera
-wyłącznie widoczne kafelki z lokalnego serwera; przesuwanie i zoom nie
-przetwarzają grafu dróg. Mapa obejmuje bbox kompletnego wyciągu OSM, poziomy
-zoom 8–16 w interfejsie oraz drogi, ich nazwy, budynki, obszary zielone, wodę,
-kolej i oznaczone punkty. Pełna baza zawiera również zoom 17, ale interfejs
-ogranicza powiększenie o jeden poziom dla szybszego podglądu offline. Lokalny
-graf routingu nadal odpowiada za planowanie trasy,
-która jest nakładana na kafelki. Nie są używane publiczne serwery kafelków.
-Budynki pojawiają się od zoomu 15; etykiety ulic są rozrzedzane i
-deduplikowane między kafelkami, a punkty wyświetlają nazwy bez kropek-markerów.
+lokalnego. Interfejs renderuje lokalne kafelki wektorowe OpenMapTiles za pomocą
+MapLibre GL JS; styl Liberty, fonty, sprite’y i biblioteka renderująca są
+dołączone w `ui/vendor/`. Serwer podaje kafelki z lokalnej bazy MBTiles przez
+`/vector-tiles/{z}/{x}/{y}.pbf`, a przeglądarka pobiera tylko kafelki widoczne
+w bieżącym widoku. Ulice, etykiety, budynki, zieleń, woda, kolej i POI są
+renderowane z pełnych warstw OSM; graf trasowania pozostaje oddzielny i
+lokalny, a wyznaczona trasa jest nakładana na mapę. Aplikacja nie odpytuje
+publicznych serwerów kafelków ani nie buforuje ich zawartości. Widoczna
+atrybucja wskazuje OpenFreeMap, OpenMapTiles i OpenStreetMap.
 
-Wygenerowana baza `data/osm/warsaw.mbtiles` nie jest dodawana do Gita
-(katalog `data/` jest ignorowany). Zbudowana baza ma 260 444 160 bajtów
-(około 248,4 MiB) i zawiera 90 607 kafelków. Do odtworzenia potrzebny jest
-kompletny lokalny wyciąg XML OSM oraz Pillow:
+Wygenerowana baza `data/osm/warsaw-openfreemap.mbtiles` nie trafia do Gita
+(katalog `data/` jest ignorowany). Baza ma 113 147 904 bajty (około 108 MiB),
+zawiera 5 890 kafelków w zoomach 8–15 i obejmuje bbox
+`20.653–21.408 E, 52.041–52.451 N`. Interfejs umożliwia zoom do 16 przez
+powiększenie kafelków zoomu 15. Mapa działa bez sieci po wygenerowaniu bazy;
+jej zakres nie obejmuje całego kraju.
+
+Do ponownego zbudowania mapy użyj kompletnego wyciągu
+`data/osm/tmp4ea66br1.osm.gz` i polecenia:
 
 ```sh
-python3 -m pip install -r requirements-map.txt
-python3 -m trinitite.offline_tiles \
-  --extract data/osm/tmp4ea66br1.osm.gz \
-  --output data/osm/warsaw.mbtiles \
-  --min-zoom 8 --max-zoom 17
+bash scripts/build_offline_map.sh
 ```
 
-Użyty wyciąg `data/osm/tmp4ea66br1.osm.gz` ma 259 083 069 bajtów i bbox
-`20.653–21.408 E, 52.041–52.451 N`; w razie użycia innego kompletnego wyciągu
-podaj jego ścieżkę w `--extract`.
-MBTiles jest pochodną danych OpenStreetMap na licencji ODbL 1.0; atrybucja
-„© OpenStreetMap contributors” jest stale widoczna na mapie.
+Wymagane są JDK 25+, `osmium` i Git. Pierwsze uruchomienie pobiera przypięty
+kod profilu Planetiler OpenMapTiles, jego zależności Mavenowe i pomocnicze
+źródła Natural Earth/water. Cache tych źródeł może zajmować około 820 MiB
+(m.in. około 754 MiB water polygons i 65 MiB lake centerlines); nie są to
+gotowe kafelki. Konwersja wyciągu i budowanie są lokalne. Kod buildera i
+pobrane źródła pozostają w ignorowanym `data/osm/`. Wyciąg OSM ma około
+248 MiB, a wynikowa baza około 108 MiB; skrypt uruchamia JVM z limitem heap
+4 GiB. Wersja Planetiler jest przypięta w skrypcie, żeby wynik dało się
+odtworzyć. Sam wyciąg OSM nie jest przechowywany w Git i musi być dostępny pod
+podaną ścieżką przed uruchomieniem skryptu.
 
-Do szybkiego testowania zmian można zbudować mniejszy wycinek centrum Warszawy
-(obejmuje trasę Wioślarska 8 → Plac Defilad 1), bez nadpisywania pełnej mapy:
+Dla szybkiego sprawdzenia trasy Wioślarska 8 → Plac Defilad 1 można użyć
+przygotowanej lokalnie bazy testowej:
 
 ```sh
-.venv/bin/python -m trinitite.offline_tiles \
-  --crop-from data/osm/warsaw.mbtiles \
-  --output data/osm/warsaw-test.mbtiles \
-  --bbox 20.99,52.21,21.05,52.25 \
-  --min-zoom 8 --max-zoom 16
 .venv/bin/python -m trinitite.ui_server \
-  --port 8002 --map-tiles data/osm/warsaw-test.mbtiles
+  --port 8002 --map-tiles data/osm/warsaw-openfreemap-test.mbtiles
 ```
 
-`--bbox` przyjmuje kolejno długość zachodnią, szerokość południową, długość
-wschodnią i szerokość północną. `--crop-from` kopiuje istniejące kafelki bez
-ponownego czytania źródła OSM i respektuje zakres zoomów. Pominięcie zoomu 17
-zmniejsza liczbę testowych kafelków; domyślny limit generatora to teraz zoom
-16, a pełny poziom 17 można jawnie włączyć przez `--max-zoom 17`. Ponowne
-renderowanie kafelków ze źródła OSM nadal wymaga przetworzenia całego wyciągu.
+Nowe wyciągi wektorowe są pochodnymi danych OpenStreetMap (ODbL 1.0) oraz
+OpenMapTiles (CC BY 4.0); kod stylu Liberty jest na BSD-3-Clause, jego projekt
+kartograficzny zawiera elementy CC BY 3.0 i CC BY 4.0 zgodnie z dołączonymi
+licencjami, a kod OpenFreeMap jest na MIT. MapLibre GL JS ma BSD-3-Clause,
+a Noto Sans SIL OFL 1.1. Licencje i warunki atrybucji są dołączone obok
+zasobów w `ui/vendor/`, w szczególności w
+`ui/vendor/openfreemap/LICENSE.md` i `LIBERTY-LICENSE.md`.
 
 Konwersja dużego pliku używa
 strumieniowego parsera i dyskowego indeksu SQLite, więc nie buduje całego grafu
