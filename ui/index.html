@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#f3f5f2">
     <title>Trinitite — Crisis assistant</title>
+    <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
     <link rel="stylesheet" href="styles.css">
   </head>
   <body>
@@ -57,7 +58,7 @@
               <textarea id="chat-input" rows="1" placeholder="Describe the situation or ask a question…" required></textarea>
               <div class="composer-footer">
                 <span><span class="composer-lock">▣</span> Stays on this device</span>
-                <button class="send-button" type="submit">Send <span class="send-shortcut">enter</span><span aria-hidden="true">↑</span></button>
+                <button class="send-button" type="submit">Send <span>↑</span></button>
               </div>
             </form>
           </section>
@@ -68,22 +69,25 @@
                 <span class="panel-icon map-icon" aria-hidden="true">⌖</span>
                 <div>
                   <h2 id="map-title">Warsaw road map</h2>
-                  <span class="subheading" id="map-status">Offline OpenStreetMap network</span>
+                  <span class="subheading" id="map-status">Loading local offline vector map…</span>
                 </div>
               </div>
-              <button class="icon-button map-expand" title="Expand map" aria-label="Expand map">⛶</button>
+              <button type="button" class="icon-button map-expand" title="Expand map" aria-label="Expand map" aria-pressed="false">⛶</button>
             </div>
             <div class="map-canvas">
-              <svg class="map-art" id="map-art" viewBox="0 0 640 440" role="img" aria-label="Offline OpenStreetMap road network for Warsaw">
-                <g id="osm-road-layer"></g>
-                <polyline id="route-line" points=""></polyline>
-                <circle id="route-origin-marker" r="7"></circle>
-                <circle id="route-destination-marker" r="7"></circle>
-              </svg>
-              <div class="map-zoom-controls"><button aria-label="Zoom in">+</button><button aria-label="Zoom out">−</button></div>
-              <div class="map-legend"><span><i class="legend-road"></i> Road network</span><span><i class="legend-route"></i> Planned route</span></div>
+              <div id="osm-map" class="map-renderer" role="application" aria-label="Interactive offline OpenStreetMap for Warsaw"></div>
+              <div class="map-zoom-controls" aria-label="Map controls">
+                <button type="button" data-map-action="zoom-in" aria-label="Zoom in">+</button>
+                <button type="button" data-map-action="zoom-out" aria-label="Zoom out">−</button>
+                <button type="button" data-map-action="reset" aria-label="Reset map view" title="Reset map view">↺</button>
+              </div>
+              <div class="map-legend"><span><i class="legend-road"></i> Offline OSM map</span><span><i class="legend-route"></i> Planned route</span></div>
               <div class="map-scale" id="map-scale">Loading local Warsaw map…</div>
-              <div class="map-attribution" id="map-attribution">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> · ODbL</div>
+              <div class="map-attribution" id="map-attribution">
+                <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a> ·
+                <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">© OpenMapTiles</a> ·
+                <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a> · ODbL 1.0
+              </div>
             </div>
             <form class="route-form" id="route-form">
               <div class="route-form-grid">
@@ -125,10 +129,10 @@
               <p class="source-empty">Search results will appear here after you ask a question.</p>
             </div>
             <article class="article-preview" id="article-preview">
-              <div class="preview-topline"><span>ARTICLE PREVIEW</span><button aria-label="Open full article">↗</button></div>
+              <div class="preview-topline"><span>ARTICLE PREVIEW</span><button id="article-open" type="button" aria-label="Open full article" disabled>↗</button></div>
               <h3 id="article-title">No article selected</h3>
               <p id="article-excerpt">Choose a search result to inspect the passage returned by local search.</p>
-              <div class="article-source"><span class="document-icon">▤</span><span><a id="article-source">Local file</a><small>Official source link when available</small></span></div>
+              <div class="article-source"><span class="document-icon">▤</span><span><strong id="article-source">Local file</strong><small>Shown as a text excerpt</small></span></div>
             </article>
             <div class="library-footer"><span class="library-check">✓</span> Articles stored on this device</div>
           </aside>
@@ -136,6 +140,7 @@
         <footer class="app-footer"><span>TRINITITE <span>·</span> LOCAL CRISIS ASSISTANT</span><span id="backend-status">Checking local backend…</span></footer>
       </main>
     </div>
+    <script src="/vendor/maplibre/maplibre-gl.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

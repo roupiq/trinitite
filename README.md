@@ -12,9 +12,9 @@ bezpieczeństwa, pokazywaniu źródeł oraz zapisywaniu raportów na urządzeniu
   dostępny; zapis w `data/govpl/` pozwala korzystać z ostatniej kopii offline.
 - Lokalne raporty/incydenty.
 
-Agent ACP korzysta z lokalnego Ollama i wyszukiwania RAG po embeddingach
-lokalnych źródeł. Raport nie jest zapisywany bez jednorazowej zgody operatora
-w kliencie ACP. Prototyp nie zastępuje służb ratunkowych ani profesjonalnej porady.
+Agent ACP korzysta z lokalnego Ollama i semantycznego wyszukiwania RAG. Raport ani zmiana
+zgłoszenia drogowego nie są zapisywane bez jednorazowej zgody operatora w
+kliencie ACP. Prototyp nie zastępuje służb ratunkowych ani profesjonalnej porady.
 
 ## Podział pracy dla 3 osób
 
@@ -22,7 +22,7 @@ w kliencie ACP. Prototyp nie zastępuje służb ratunkowych ani profesjonalnej p
 
 - Zaimplementowano adapter do lokalnego Ollama; połączenia są ograniczone do
   loopback, bez zdalnych endpointów.
-- Zaimplementowano serwer ACP po stdio w `trinitite/acp_server.py`.
+- Serwer ACP po stdio znajduje się w `trinitite/acp_server.py`.
 - Przygotowano przykład `~/.jetbrains/acp.json` w
   `config/acp.example.json`; należy podmienić ścieżki na lokalne.
 - Zintegrowano narzędzia `search_knowledge` i `save_report`; zapis raportu
@@ -30,8 +30,8 @@ w kliencie ACP. Prototyp nie zastępuje służb ratunkowych ani profesjonalnej p
 
 ### Osoba 2 — wiedza lokalna i cytowania
 
-- Rozszerzać `trinitite/knowledge.py` o ekstrakcję tekstu z nowych formatów
-  źródeł; obecny RAG indeksuje lokalne pliki tekstowe, HTML i PDF.
+- Rozszerzyć `trinitite/knowledge.py` o ekstrakcję tekstu z pobranych HTML/PDF
+  oraz wyszukiwanie odpowiednie dla wybranego modelu (np. RAG).
 - Utrzymywać listę źródeł w `config/govpl_sources.txt`; sprawdzać aktualność,
   pochodzenie i licencję materiałów.
 - Zapewnić, że odpowiedź wskazuje plik/sekcję, a brak źródła jest zgłaszany
@@ -60,8 +60,8 @@ potwierdzeniem bieżącej sytuacji drogowej.
 
 ## Pierwsze uruchomienie (Linux/WSL)
 
-Po sklonowaniu repozytorium zainstaluj zależności systemowe, w tym Ollama,
-pobierz model i uruchom interfejs:
+Po sklonowaniu repozytorium zainstaluj zależności, pobierz modele i graf dróg,
+a następnie uruchom interfejs:
 
 ```sh
 make install-deps
@@ -72,34 +72,87 @@ make ui
 ```
 
 `make install-deps` instaluje przez apt Python 3, `venv`, GNU Make i curl,
-sprawdza wymóg Python 3.10+, pobiera i uruchamia oficjalny instalator Ollama
-z `ollama.com`, a następnie tworzy `.venv` i instaluje projekt Python. Może
-poprosić o hasło sudo. Jeśli Ollama jest już dostępna w `PATH`, jej instalacja
-nie jest powtarzana. Komenda obsługuje Debian, Ubuntu, Mint i ich pochodne
-zgłaszające zgodność przez `ID_LIKE`. W innych runtime'ach może pominąć instalację
-systemową, jeśli wymagane narzędzia są już dostępne; w przeciwnym razie zależności
-trzeba zainstalować w systemie hosta.
+sprawdza wymóg Python 3.10+, uruchamia oficjalny instalator Ollama, a następnie
+tworzy `.venv` i instaluje projekt. Może poprosić o hasło sudo. Jeśli Ollama
+jest już dostępna w `PATH`, jej instalacja jest pomijana. Obsługiwane są Debian,
+Ubuntu, Mint i ich pochodne.
 
-`make setup` tworzy lokalne środowisko `.venv`, `make model` pobiera model czatu
-`llama3.2:1b` i embeddingów `nomic-embed-text`, a `make map` pobiera i buduje
-lokalną mapę OSM Warszawy. `make build` buduje wheel w `dist/`, a `make test`
-uruchamia testy. Ponowne pobranie z `make model` nie pobiera ponownie modeli już
-zainstalowanych w Ollama. Inne modele można wskazać przez
-`make model MODEL=qwen2.5:1.5b EMBEDDING_MODEL=nomic-embed-text` albo zmienne
-`TRINITITE_MODEL` i `TRINITITE_EMBEDDING_MODEL`. Jeśli serwer Ollama nie uruchamia
-się automatycznie, uruchom `ollama serve` w osobnym terminalu. Inny model
-można wskazać przez `make model MODEL=llama3.2:3b` lub zmienną
-`TRINITITE_MODEL`. Można też wykonać kroki bez `make`:
+`make setup` tworzy lokalne środowisko `.venv`; `make model` pobiera model
+czatu i embeddingów; `make sync-gov` pobiera lokalne źródła; `make map` buduje
+lokalny graf drogowy OSM Warszawy; `make build` buduje wheel w `dist/`; `make
+test` uruchamia testy. Do renderowania mapy wektorowej potrzebny jest dodatkowo
+plik `data/osm/warsaw-openfreemap.mbtiles` — jego budowanie opisano niżej.
+Jeśli Ollama nie uruchamia się jako usługa, uruchom `ollama serve` w osobnym
+terminalu. W WSL polecenia wykonuj wewnątrz dystrybucji i używaj Ollama
+dostępnej z tej samej dystrybucji.
+
+Jeśli zależności systemowe są już zainstalowane, można pominąć instalator:
 
 ```sh
-bash scripts/setup.sh
-bash scripts/download-model.sh
+make setup
+make model
 ```
 
-`make sync-gov` pobiera lub odświeża adresy z `config/govpl_sources.txt` do
-`data/govpl/`, skąd korzysta RAG. Uruchom je, gdy Internet jest dostępny; jeśli
-pobranie się nie powiedzie, wcześniej pobrane kopie pozostają na dysku i można
-uruchomić aplikację offline.
+Można też przygotować samo środowisko ACP ręcznie:
+
+Wymagany jest Python 3.10+, Ollama i model pobrany przed odłączeniem Internetu.
+Serwer ACP korzysta ze standardowej biblioteki Pythona i nie wymaga połączenia z
+Internetem:
+
+```sh
+python3 -m venv .venv
+ollama pull qwen3:1.7b
+```
+
+`qwen3:1.7b` to model Q4_K_M (około 1,4 GB) z obsługą wywołań narzędzi.
+Powinien działać na nowszych telefonach z odpowiednią ilością wolnej pamięci.
+`ollama pull` pobiera model na urządzenie, na którym działa Ollama. Na Androidzie
+lub iOS użyj lokalnej aplikacji inferencyjnej obsługującej ten model.
+`make model` pobiera skonfigurowany model czatu wraz z modelem embeddingów
+`nomic-embed-text`, używanym do semantycznego wyszukiwania lokalnych materiałów.
+
+### Wybór modelu Ollama
+
+Domyślnie używany jest `qwen3:1.7b`. Gotowe cele udostępniają także polskie
+modele Bielik i PLLuM:
+
+```sh
+make model-bielik-1.5b
+make model-bielik-4.5b
+make model-bielik-minitron-7b
+make model-pllum
+make model-pllum-tools
+```
+
+`make model-bielik-1.5b` i `make model-bielik-4.5b` pobierają odpowiednio
+[Bielik 1.5B Q8 (ok. 1,7 GB)](https://ollama.com/SpeakLeash/bielik-1.5b-v3.0-instruct)
+i [Bielik 4.5B Q8 (ok. 5,1 GB)](https://ollama.com/SpeakLeash/bielik-4.5b-v3.0-instruct).
+`make model-bielik-minitron-7b` pobiera
+[Bielik Minitron 7B Q4_K_M](https://ollama.com/SpeakLeash/bielik-minitron-7B-v3.0-instruct)
+(ok. 4,5 GB), który Ollama oznacza jako obsługujący narzędzia.
+
+`make model-pllum` pobiera [PLLuM 8B](https://ollama.com/PRIHLOP/PLLuM:8b)
+(ok. 16 GB); `make model-pllum-tools` pobiera społecznościowy
+[PLLuM 12B](https://ollama.com/antoniprzybylik/pllum:12b) (ok. 25 GB), który
+Ollama oznacza jako obsługujący narzędzia. Bielik 1.5B, Bielik 4.5B i PLLuM 8B
+mogą nie obsługiwać narzędzi. Gdy Ollama zgłosi dokładnie, że model nie
+obsługuje narzędzi, aplikacja ponawia zapytanie bez schematów narzędzi i
+wyraźnie ostrzega, że trasowanie ani zapisy nie zostały wykonane. Obsługa mapy
+i zapisów wymagają modelu z wywołaniami narzędzi.
+
+Każdy cel pobiera również `nomic-embed-text`. Inny model czatu można pobrać
+przez `make model MODEL=<tag>`, a wybrać przy uruchomieniu przez
+`TRINITITE_MODEL=<tag> make ui`. Dla przykładu, domyślny wcześniej używany
+`llama3.2:1b` jest nadal dostępny jako `make model MODEL=llama3.2:1b`.
+
+### Testowanie przez ACP
+
+Jednorazowe zapytanie przez lokalnego klienta testowego (komunikacja z agentem
+odbywa się przez ACP/stdio):
+
+```sh
+.venv/bin/python -m trinitite.acp_client "Znajdź na mapie ulicę Marszałkowską"
+```
 
 ### Konwersja PDF do Markdown
 
@@ -126,6 +179,18 @@ W WSL uruchamiaj polecenia z katalogu repozytorium wewnątrz dystrybucji Linux
 i używaj Ollama dostępnej w tej samej dystrybucji. Jeśli Ollama działa po
 stronie Windows, jej serwer musi być osiągalny z WSL pod adresem skonfigurowanym
 dla aplikacji.
+Uruchomienie interaktywnej sesji:
+
+```sh
+.venv/bin/python -m trinitite.acp_client
+```
+
+Aby dodać agenta w JetBrains AI Assistant, skopiuj
+`config/acp.example.json` do `~/.jetbrains/acp.json` i zastąp wszystkie
+`/absolute/path/to/trinitite` rzeczywistą ścieżką projektu. Agent zgłasza
+wywołania narzędzi przez `session/update`; przed zapisem raportu lub zmianą
+zgłoszenia drogi prosi klienta o jednorazową zgodę przez
+`session/request_permission`.
 
 ### Lokalny interfejs WWW (prototyp)
 
@@ -136,27 +201,80 @@ python3 -m trinitite.ui_server
 ```
 
 Otwórz `http://127.0.0.1:8000`. Serwer udostępnia pliki z `ui/` i lokalne
-wyszukiwanie w `data/govpl/`. Zmienna `TRINITITE_DATA_DIR` wskazuje katalog
-główny danych (źródła RAG są w jego podkatalogu `govpl`), a opcja `--data-dir`
-pozwala wskazać bezpośrednio katalog źródeł. Serwer nasłuchuje wyłącznie na
+wyszukiwanie w `data/govpl/`; można wskazać inny katalog przez
+`TRINITITE_DATA_DIR` lub opcję `--data-dir`. Serwer nasłuchuje wyłącznie na
 loopback, a interfejs i API nie wymagają Internetu.
+Przed pierwszym uruchomieniem przygotuj bazę mapy poleceniem
+`bash scripts/build_offline_map.sh`; serwer domyślnie oczekuje pliku
+`data/osm/warsaw-openfreemap.mbtiles`.
 
-Interfejs i agent używają lokalnego Ollama. Pytanie oraz fragmenty z najwyższym
-podobieństwem embeddingów w lokalnych plikach `.txt`, `.md`, `.html`, `.htm` i `.pdf`
-trafiają do modelu czatu. Panel pokazuje wykorzystane fragmenty i cytowania.
-Jeśli plik ma metadane pobrania z `gov.pl`, źródło zawiera także zweryfikowany
-odnośnik do oryginalnej strony. Gdy baza nie ma pasujących danych, model może
-odpowiedzieć z wiedzy ogólnej i jawnie zaznacza brak lokalnych cytowań. Gdy
-Ollama lub któryś z modeli jest niedostępny, czat pokazuje jawny błąd; lokalne
-wyszukiwanie tekstowe z panelu źródeł nadal działa.
-Mapa i planowanie tras działają offline po pobraniu grafu OSM. `make map`
-instaluje potrzebną zależność do pobierania danych, pobiera wyciąg OSM i zapisuje
-gotowy graf w `data/osm/warsaw_drive.json.gz`. Konwersja używa strumieniowego
-parsera i dyskowego indeksu SQLite, więc nie buduje całego grafu w pamięci RAM.
-Uruchom ją raz, gdy Internet jest dostępny:
+Interfejs używa lokalnego Ollama i modelu `qwen3:1.7b`. Model przeszukuje
+lokalne pliki `.txt`, `.md`, `.html` i `.htm`, a odpowiedzi oparte na
+znalezionych fragmentach cytuje w panelu źródeł. Zweryfikowany odnośnik do
+oficjalnego źródła otwiera się online, a gdy strona jest niedostępna, interfejs
+udostępnia lokalną kopię. Gdy baza nie ma pasujących
+danych, model może odpowiedzieć z wiedzy ogólnej i jawnie zaznacza brak
+lokalnych cytowań. Jawne wyszukiwanie mapy i planowanie tras działają
+deterministycznie także bez dostępnego modelu; trasa jest pokazywana na mapie
+obok rozmowy. Pozostałe zapytania bez Ollama wracają do trybu wyszukiwania
+lokalnego. Interfejs renderuje lokalne kafelki wektorowe OpenMapTiles za pomocą
+MapLibre GL JS; styl Liberty, fonty, sprite’y i biblioteka renderująca są
+dołączone w `ui/vendor/`. Serwer podaje kafelki z lokalnej bazy MBTiles przez
+`/vector-tiles/{z}/{x}/{y}.pbf`, a przeglądarka pobiera tylko kafelki widoczne
+w bieżącym widoku. Ulice, etykiety, budynki, zieleń, woda, kolej i POI są
+renderowane z pełnych warstw OSM; graf trasowania pozostaje oddzielny i
+lokalny, a wyznaczona trasa jest nakładana na mapę. Aplikacja nie odpytuje
+publicznych serwerów kafelków ani nie buforuje ich zawartości. Widoczna
+atrybucja wskazuje OpenFreeMap, OpenMapTiles i OpenStreetMap.
+
+Wygenerowana baza `data/osm/warsaw-openfreemap.mbtiles` nie trafia do Gita
+(katalog `data/` jest ignorowany). Baza ma 113 147 904 bajty (około 108 MiB),
+zawiera 5 890 kafelków w zoomach 8–15 i obejmuje bbox
+`20.653–21.408 E, 52.041–52.451 N`. Interfejs umożliwia zoom do 16 przez
+powiększenie kafelków zoomu 15. Mapa działa bez sieci po wygenerowaniu bazy;
+jej zakres nie obejmuje całego kraju.
+
+Do ponownego zbudowania mapy użyj kompletnego wyciągu
+`data/osm/tmp4ea66br1.osm.gz` i polecenia:
 
 ```sh
-make map
+bash scripts/build_offline_map.sh
+```
+
+Wymagane są JDK 25+, `osmium` i Git. Pierwsze uruchomienie pobiera przypięty
+kod profilu Planetiler OpenMapTiles, jego zależności Mavenowe i pomocnicze
+źródła Natural Earth/water. Cache tych źródeł może zajmować około 820 MiB
+(m.in. około 754 MiB water polygons i 65 MiB lake centerlines); nie są to
+gotowe kafelki. Konwersja wyciągu i budowanie są lokalne. Kod buildera i
+pobrane źródła pozostają w ignorowanym `data/osm/`. Wyciąg OSM ma około
+248 MiB, a wynikowa baza około 108 MiB; skrypt uruchamia JVM z limitem heap
+4 GiB. Wersja Planetiler jest przypięta w skrypcie, żeby wynik dało się
+odtworzyć. Sam wyciąg OSM nie jest przechowywany w Git i musi być dostępny pod
+podaną ścieżką przed uruchomieniem skryptu.
+
+Dla szybkiego sprawdzenia trasy Wioślarska 8 → Plac Defilad 1 można użyć
+przygotowanej lokalnie bazy testowej:
+
+```sh
+.venv/bin/python -m trinitite.ui_server \
+  --port 8002 --map-tiles data/osm/warsaw-openfreemap-test.mbtiles
+```
+
+Nowe wyciągi wektorowe są pochodnymi danych OpenStreetMap (ODbL 1.0) oraz
+OpenMapTiles (CC BY 4.0); kod stylu Liberty jest na BSD-3-Clause, jego projekt
+kartograficzny zawiera elementy CC BY 3.0 i CC BY 4.0 zgodnie z dołączonymi
+licencjami, a kod OpenFreeMap jest na MIT. MapLibre GL JS ma BSD-3-Clause,
+a Noto Sans SIL OFL 1.1. Licencje i warunki atrybucji są dołączone obok
+zasobów w `ui/vendor/`, w szczególności w
+`ui/vendor/openfreemap/LICENSE.md` i `LIBERTY-LICENSE.md`.
+
+Konwersja dużego pliku używa
+strumieniowego parsera i dyskowego indeksu SQLite, więc nie buduje całego grafu
+w pamięci RAM:
+
+```sh
+python3 -m pip install -r requirements-map.txt
+python3 -m trinitite.osm_map
 ```
 
 W panelu mapy wpisz początek i cel jako nazwę miejsca/ulicy z mapy albo
@@ -168,24 +286,14 @@ samych danych co formularz.
 Zamknięcia są zgłoszeniami użytkownika, automatycznie wygasają po 2 godzinach,
 a czasy trasy są przybliżone — bez informacji o ruchu na żywo. Dane mapy
 pochodzą z OpenStreetMap i są udostępniane na licencji ODbL; atrybucja jest
-widoczna w panelu mapy. API (`POST /api/chat`, `POST /api/route`, `GET /api/map`,
-`GET /api/articles?query=...`, `GET /api/source/<id>` i `GET /api/health`) jest
-lokalne. Link źródła otwiera gov.pl, gdy strona jest osiągalna, a w przeciwnym
-razie serwuje zapisaną lokalnie kopię.
+widoczna w panelu mapy. API (`POST /api/chat`, `POST /api/route`,
+`GET /api/map`, `GET /api/articles?query=...`, `GET /api/source/<id>` i
+`GET /api/health`) jest lokalne.
 
 Jeśli Ollama nie uruchamia się automatycznie jako usługa, uruchom ją osobno
-poleceniem `ollama serve`. JetBrains uruchamia agenta automatycznie po dodaniu
-konfiguracji:
-
-```sh
-mkdir -p ~/.jetbrains
-cp config/acp.example.json ~/.jetbrains/acp.json
-```
-
-Polecenie ACP pozostaje na pierwszym planie i komunikuje się przez stdin/stdout;
-nie uruchamiaj go jako interaktywnego czatu. Zastąp ścieżki
-`/absolute/path/to/project` absolutną ścieżką repozytorium. JetBrains uruchamia
-agenta jako proces potomny i pokazuje go w AI Chat.
+poleceniem `ollama serve`. JetBrains uruchamia agenta automatycznie po
+skonfigurowaniu `~/.jetbrains/acp.json`; przykład i opis konfiguracji są w
+sekcji „Testowanie przez ACP”.
 
 Pozostałe polecenia lokalne:
 
@@ -198,10 +306,11 @@ Pozostałe polecenia lokalne:
 .venv/bin/python -m unittest discover -s tests
 ```
 
-Konfiguracja modeli: `TRINITITE_MODEL` (domyślnie `llama3.2:1b`),
-`TRINITITE_EMBEDDING_MODEL` (domyślnie `nomic-embed-text`) oraz
-`TRINITITE_OLLAMA_URL` (domyślnie `http://127.0.0.1:11434`). Adres musi
-wskazywać na loopback; adapter odrzuca zdalne adresy i przekierowania poza urządzenie.
+Konfiguracja modelu: `TRINITITE_MODEL` (domyślnie `qwen3:1.7b`),
+`TRINITITE_EMBEDDING_MODEL` (domyślnie `nomic-embed-text`),
+`TRINITITE_OLLAMA_NUM_CTX` (domyślnie `8192`) oraz `TRINITITE_OLLAMA_URL`
+(domyślnie `http://127.0.0.1:11434`). Adres musi wskazywać na loopback; adapter
+odrzuca zdalne adresy i przekierowania poza urządzenie.
 Ścieżka danych konfigurowana jest przez `TRINITITE_DATA_DIR`.
 Limity narzędzi na jedną odpowiedź można zmienić przez
 `TRINITITE_MAX_TOOL_ROUNDS` (domyślnie `4`) i `TRINITITE_MAX_TOOL_CALLS`
