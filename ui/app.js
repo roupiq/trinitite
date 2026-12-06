@@ -541,6 +541,131 @@ function appendProcessPanel(parent, process) {
   parent.append(panel);
 }
 
+function appendInlineMarkdown(container, text) {
+  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|\[[^\]]+\]\([^)]+\)|~~[^~]+~~|\*[^*]+\*|_[^_]+_)/g;
+  let position = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > position) {
+      container.append(document.createTextNode(text.slice(position, match.index)));
+    }
+    const token = match[0];
+    if (token.startsWith("`") && token.endsWith("`")) {
+      const code = document.createElement("code");
+      code.textContent = token.slice(1, -1);
+      container.append(code);
+    } else if (token.startsWith("**") || token.startsWith("__")) {
+      const strong = document.createElement("strong");
+      appendInlineMarkdown(strong, token.slice(2, -2));
+      container.append(strong);
+    } else if (token.startsWith("~~")) {
+      const del = document.createElement("del");
+      appendInlineMarkdown(del, token.slice(2, -2));
+      container.append(del);
+    } else if (token.startsWith("[")) {
+      const linkMatch = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+      const href = linkMatch?.[2].trim();
+      if (linkMatch && /^(https?:\/\/|mailto:)/i.test(href)) {
+        const link = document.createElement("a");
+        link.textContent = linkMatch[1];
+        link.href = href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        container.append(link);
+      } else {
+        container.append(document.createTextNode(token));
+      }
+    } else {
+      const emphasis = document.createElement("em");
+      appendInlineMarkdown(emphasis, token.slice(1, -1));
+      container.append(emphasis);
+    }
+    position = match.index + token.length;
+  }
+  if (position < text.length) {
+    container.append(document.createTextNode(text.slice(position)));
+  }
+}
+
+function appendAnswerMarkdown(body, text, matches) {
+  const articlesByCitation = new Map(
+    matches.map((article, index) => [article.citation || `[S${index + 1}]`, article]),
+  );
+  const normalized = String(text ?? "").replace(/\r\n?/g, "\n");
+  const lines = normalized.split("\n");
+  const appendInline = (container, value) => {
+    const marker = /\[S\d+\]/g;
+    let cursor = 0;
+    for (const citation of value.matchAll(marker)) {
+      appendInlineMarkdown(container, value.slice(cursor, citation.index));
+      const article = articlesByCitation.get(citation[0]);
+      if (!article?.id) {
+        container.append(document.createTextNode(citation[0]));
+      } else {
+        const link = document.createElement("a");
+        link.className = "answer-inline-citation";
+        link.href = articleSourceHref(article);
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = citation[0];
+        link.setAttribute("aria-label", `Open source ${citation[0]}`);
+        container.append(link);
+      }
+      cursor = citation.index + citation[0].length;
+    }
+    appendInlineMarkdown(container, value.slice(cursor));
+  };
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (!line.trim()) { index += 1; continue; }
+    const fence = line.match(/^```(?:([\w-]+))?\s*$/);
+    if (fence) {
+      const codeLines = [];
+      index += 1;
+      while (index < lines.length && !/^```\s*$/.test(lines[index])) codeLines.push(lines[index++]);
+      if (index < lines.length) index += 1;
+      const pre = document.createElement("pre");
+      const code = document.createElement("code");
+      if (fence[1]) code.dataset.language = fence[1];
+      code.textContent = codeLines.join("\n");
+      pre.append(code); body.append(pre); continue;
+    }
+    const heading = line.match(/^(#{1,6})\s+(.+)$/);
+    if (heading) {
+      const element = document.createElement(`h${heading[1].length}`);
+      appendInline(element, heading[2]); body.append(element); index += 1; continue;
+    }
+    if (/^([-*_])(?:\s*\1){2,}\s*$/.test(line)) { body.append(document.createElement("hr")); index += 1; continue; }
+    const unordered = line.match(/^\s*[-+*]\s+(.+)$/);
+    const ordered = line.match(/^\s*\d+[.)]\s+(.+)$/);
+    if (unordered || ordered) {
+      const list = document.createElement(unordered ? "ul" : "ol");
+      const itemPattern = unordered ? /^\s*[-+*]\s+(.+)$/ : /^\s*\d+[.)]\s+(.+)$/;
+      while (index < lines.length) {
+        const item = lines[index].match(itemPattern);
+        if (!item) break;
+        const li = document.createElement("li"); appendInline(li, item[1]); list.append(li); index += 1;
+      }
+      body.append(list); continue;
+    }
+    if (/^>\s?/.test(line)) {
+      const quote = document.createElement("blockquote");
+      while (index < lines.length && /^>\s?/.test(lines[index])) {
+        if (quote.childNodes.length) quote.append(document.createElement("br"));
+        appendInline(quote, lines[index++].replace(/^>\s?/, ""));
+      }
+      body.append(quote); continue;
+    }
+    const paragraphLines = [];
+    while (index < lines.length && lines[index].trim() && !/^(#{1,6})\s|^```|^\s*[-+*]\s+|^\s*\d+[.)]\s+|^>\s?|^([-*_])(?:\s*\1){2,}\s*$/.test(lines[index])) paragraphLines.push(lines[index++]);
+    if (paragraphLines.length) {
+      const paragraph = document.createElement("p");
+      paragraphLines.forEach((value, lineIndex) => { if (lineIndex) paragraph.append(document.createElement("br")); appendInline(paragraph, value); });
+      body.append(paragraph);
+    }
+  }
+}
+
 function appendAnswerWithCitations(body, text, matches) {
   const articlesByCitation = new Map(
     matches.map((article, index) => [
@@ -551,7 +676,7 @@ function appendAnswerWithCitations(body, text, matches) {
   const marker = /\[S\d+\]/g;
   let cursor = 0;
   for (const citation of text.matchAll(marker)) {
-    body.append(document.createTextNode(text.slice(cursor, citation.index)));
+    appendInlineMarkdown(body, text.slice(cursor, citation.index));
     const article = articlesByCitation.get(citation[0]);
     if (!article?.id) {
       body.append(document.createTextNode(citation[0]));
@@ -567,7 +692,7 @@ function appendAnswerWithCitations(body, text, matches) {
     }
     cursor = citation.index + citation[0].length;
   }
-  body.append(document.createTextNode(text.slice(cursor)));
+  appendInlineMarkdown(body, text.slice(cursor));
 }
 
 function appendMessage(role, text, matches = [], mode = "local-search", process = null) {
@@ -595,7 +720,8 @@ function appendMessage(role, text, matches = [], mode = "local-search", process 
     body.className = "message-bubble";
     body.textContent = text;
   } else {
-    appendAnswerWithCitations(body, text, matches);
+    body.className = "answer-content";
+    appendAnswerMarkdown(body, text, matches);
   }
   content.append(body);
 

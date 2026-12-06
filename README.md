@@ -1,8 +1,10 @@
 # Trinitite
 
-Lokalny pomocnik kryzysowy, który ma działać bez Internetu. Pierwszy prototyp
-koncentruje się na wyszukiwaniu w lokalnych materiałach RCB i poradnika
-bezpieczeństwa, pokazywaniu źródeł oraz zapisywaniu raportów na urządzeniu.
+Podczas kryzysu dostęp do sieci i rozproszonych instrukcji może być ograniczony.
+Trinitite to lokalny asystent kryzysowy, który przeszukuje przygotowane wcześniej
+materiały, pokazuje cytowane źródła i udostępnia mapę oraz planowanie tras dla
+Warszawy. Interfejs działa lokalnie; po pobraniu modelu, dokumentów i danych mapy
+podstawowe funkcje mogą być używane bez połączenia z Internetem.
 
 ## Zakres prototypu
 
@@ -16,43 +18,35 @@ Agent ACP korzysta z lokalnego Ollama i semantycznego wyszukiwania RAG. Raport a
 zgłoszenia drogowego nie są zapisywane bez jednorazowej zgody operatora w
 kliencie ACP. Prototyp nie zastępuje służb ratunkowych ani profesjonalnej porady.
 
-## Podział pracy dla 3 osób
+## Stack i architektura
 
-### Osoba 1 — agent, model lokalny i ACP
+- **Python 3.10+**: lokalny serwer WWW/API, ekstrakcja tekstu, wyszukiwanie,
+  agent i narzędzia mapowe.
+- **Ollama**: uruchamianie lokalnego modelu rozmowy oraz modelu embeddingów.
+- **RAG**: dokumenty są dzielone na fragmenty; kandydaci są wstępnie wybierani
+  leksykalnie, następnie szeregowani semantycznie według podobieństwa embeddingów.
+  Wyniki odpowiedzi zawierają cytowania do lokalnych plików. Tekst dokumentów i
+  embeddingi są buforowane w SQLite.
+- **Źródła/dane**: jawna lista URL-i w `config/govpl_sources.txt`; pobrane kopie
+  w `data/govpl/`. To lokalna kolekcja dokumentów, nie osobny publiczny dataset.
+  Zawartość zależy od synchronizacji na danym urządzeniu.
+- **Mapa**: OpenStreetMap dla Warszawy, lokalny graf drogowy oraz kafelki
+  wektorowe MBTiles renderowane przez MapLibre GL JS.
+- **Interfejs**: HTML, CSS i JavaScript; dostępny także agent ACP/stdio dla IDE.
 
-- Zaimplementowano adapter do lokalnego Ollama; połączenia są ograniczone do
-  loopback, bez zdalnych endpointów.
-- Serwer ACP po stdio znajduje się w `trinitite/acp_server.py`.
-- Przygotowano przykład `~/.jetbrains/acp.json` w
-  `config/acp.example.json`; należy podmienić ścieżki na lokalne.
-- Zintegrowano narzędzia `search_knowledge` i `save_report`; zapis raportu
-  wymaga każdorazowej zgody operatora.
+Pipeline: operator synchronizuje wybrane źródła i pobiera modele, aplikacja
+parsuje dostępne dokumenty oraz przygotowuje/buforuje fragmenty i embeddingi,
+a następnie dobiera lokalne fragmenty do pytania, przekazuje kontekst modelowi i
+wyświetla odpowiedź wraz z cytowaniami. Jeśli pasujące lokalne źródła nie zostaną
+znalezione, odpowiedź powinna ten brak ujawnić.
 
-### Osoba 2 — wiedza lokalna i cytowania
+## Użyte modele
 
-- Rozszerzyć `trinitite/knowledge.py` o ekstrakcję tekstu z pobranych HTML/PDF
-  oraz wyszukiwanie odpowiednie dla wybranego modelu (np. RAG).
-- Utrzymywać listę źródeł w `config/govpl_sources.txt`; sprawdzać aktualność,
-  pochodzenie i licencję materiałów.
-- Zapewnić, że odpowiedź wskazuje plik/sekcję, a brak źródła jest zgłaszany
-  zamiast uzupełniania zmyśloną informacją.
-
-### Osoba 3 — raporty, synchronizacja i testy/demo
-
-- Rozbudować `trinitite/reports.py` o pola incydentu, historię i kopię
-  zapasową; zmiany zapisywane przez agenta powinny być widoczne operatorowi.
-- Utrzymywać pobieranie gov.pl i sprawdzić scenariusz: pobranie online, odcięcie
-  Internetu, dalsze działanie z lokalną kopią.
-- Przygotować test end-to-end w JetBrains Air, instrukcję uruchomienia, demo
-  i prezentację.
-
-### Wspólny kontrakt i kolejność
-
-1. Najpierw uzgodnić format wyników wyszukiwania (`text`, `source`, `section`)
-   i zapis raportu, żeby moduły można było łączyć równolegle.
-2. Najpierw uruchomić ACP z prostą odpowiedzią i potwierdzić lokalny model.
-3. Następnie podłączyć wyszukiwanie, cytowania i zapis raportu.
-4. Na końcu wykonać test bez Internetu i przećwiczyć prezentację.
+- Model rozmowy zależy od konfiguracji `TRINITITE_MODEL`. Domyślnie jest to
+  `qwen3:1.7b`; projekt udostępnia też cele dla Bielik 1.5B/4.5B/Minitron i PLLuM.
+- Domyślny model embeddingów to `nomic-embed-text` (`TRINITITE_EMBEDDING_MODEL`).
+- Modele działają lokalnie przez Ollama; aplikacja nie korzysta z zewnętrznego
+  API generatywnego.
 
 Planowanie tras działa wyłącznie na lokalnym grafie dróg Warszawy z OSM.
 Zgłoszone zamknięcia są lokalne, wygasają po dwóch godzinach i nie są
